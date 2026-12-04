@@ -72,7 +72,11 @@ const STEPS = [
     title: "Pousse jusqu'au bord, puis lâche le stick",
     text: "Amène le stick contre le bord, puis retire ton pouce : il doit revenir seul au centre. Recommence vers le haut, le bas, les côtés et les diagonales.",
   },
-  { short: "Cercles", title: "Fais des cercles en butée", text: "Tourne le stick contre le bord jusqu'à remplir tout le tour." },
+  {
+    short: "Cercles",
+    title: "Fais des cercles le long du bord",
+    text: "Tourne le stick contre le bord, sans forcer, comme en jeu, jusqu'à remplir tout le tour.",
+  },
 ];
 
 /** Boutons de la manette pour Valider / Retour / Correction, aux places habituelles de chaque marque.

@@ -26,18 +26,11 @@ pub fn run(
     stop: &AtomicBool,
     mut on_tick: impl FnMut(&[u16; 4], &[[f32; 2]; 2]),
 ) -> Result<Stats, Box<dyn Error>> {
-    let client = Client::connect().map_err(|e| -> Box<dyn Error> {
-        match e {
-            vigem_client::Error::BusNotFound => {
-                "Le pilote ViGEmBus n'est pas installé : installe-le (winget install ViGEm.ViGEmBus), puis relance l'application.".into()
-            }
-            e => format!("ViGEmBus inaccessible : {e}").into(),
-        }
-    })?;
-    let mut pad = Xbox360Wired::new(client, TargetId::XBOX360_WIRED);
-    pad.plugin()?;
-    pad.wait_ready()?;
+    let mut pad = plug_virtual_pad()?;
     raise_priority();
+    // Le pilote peut refuser quelques reports juste après le branchement (ou de façon passagère) :
+    // on saute ces reports, et on n'abandonne que si l'envoi échoue sans interruption pendant 1 s.
+    let mut failing_since: Option<Instant> = None;
 
     let mut buf = [0u8; 128];
     let (t0, mut total, mut st) = (Instant::now(), Duration::ZERO, Stats::default());
@@ -54,7 +47,7 @@ pub fn run(
                 s[k] = f.process(t, raw);
             }
         }
-        pad.update(&XGamepad {
+        let sent = pad.update(&XGamepad {
             buttons: XButtons { raw: buttons },
             left_trigger: lt,
             right_trigger: rt,
@@ -62,7 +55,15 @@ pub fn run(
             thumb_ly: axis(s[0][1]),
             thumb_rx: axis(s[1][0]),
             thumb_ry: axis(s[1][1]),
-        })?;
+        });
+        match sent {
+            Ok(()) => failing_since = None,
+            Err(e) => {
+                if tick - *failing_since.get_or_insert(tick) > Duration::from_secs(1) {
+                    return Err(format!("La manette virtuelle ne répond plus ({e}). Relance la correction.").into());
+                }
+            }
+        }
 
         let dt = tick.elapsed();
         on_tick(&raw, &s);
@@ -72,6 +73,36 @@ pub fn run(
     }
     st.mean_us = total.as_secs_f64() * 1e6 / st.reports.max(1) as f64;
     Ok(st)
+}
+
+/// Branche la manette Xbox 360 virtuelle. Réessaie en cas d'échec passager du pilote.
+fn plug_virtual_pad() -> Result<Xbox360Wired<Client>, Box<dyn Error>> {
+    let mut last = String::new();
+    for attempt in 0..3 {
+        if attempt > 0 {
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        let client = match Client::connect() {
+            Ok(c) => c,
+            Err(vigem_client::Error::BusNotFound) => {
+                return Err("Le pilote ViGEmBus n'est pas installé : installe-le depuis le panneau Préparation, puis relance la correction.".into())
+            }
+            Err(e) => {
+                last = format!("connexion au pilote : {e}");
+                continue;
+            }
+        };
+        let mut pad = Xbox360Wired::new(client, TargetId::XBOX360_WIRED);
+        if let Err(e) = pad.plugin() {
+            last = format!("branchement : {e}");
+            continue; // `pad` est débranché en sortant de portée
+        }
+        // Simple attente que Windows ait reconnu la manette : certaines versions du pilote la font
+        // échouer (ex. erreur 259) alors que la manette fonctionne. Les premiers envois sont tolérés.
+        let _ = pad.wait_ready();
+        return Ok(pad);
+    }
+    Err(format!("Impossible de brancher la manette virtuelle ({last}). Redémarre le PC si ça persiste.").into())
 }
 
 /// Le pilote ViGEmBus est-il installé ?

@@ -21,8 +21,8 @@ const REST_TAU: f32 = 5.0;
 const CENTER_GAIN: f32 = 0.15;
 /// Dérive du centre suivie au maximum (au-delà : recalibrer).
 const CENTER_MAX: f32 = 0.08;
-/// Marge sous la butée mesurée, pour atteindre 1 de façon fiable.
-const OUTER_MARGIN: f32 = 0.03;
+/// Marge sous le bord mesuré, pour atteindre 1 même sans forcer contre le bord.
+const OUTER_MARGIN: f32 = 0.06;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Params {

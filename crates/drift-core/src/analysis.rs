@@ -206,19 +206,26 @@ pub fn hysteresis(flick: &[Sample], model: Model, stick: usize, rest: &RestStats
     }
 }
 
-/// Phase cercles : rayon max par secteur de 10° (0 = secteur pas encore atteint).
+/// Phase cercles : bord du stick par secteur de 10° (0 = secteur pas encore atteint).
+/// Bord *typique*, pas le maximum : le maximum est atteint en forçant contre le bord et n'est
+/// plus retrouvé en jeu, où la sortie plafonnerait alors sous 1. On prend la médiane des
+/// échantillons proches du maximum du secteur (≥ 85 %), ce qui écarte aussi l'arrivée vers le bord.
 pub fn range(rotate: &[Sample], model: Model, stick: usize, rest: &RestStats) -> [f32; 36] {
-    let mut r_max = [0.0f32; 36];
+    let mut by_sector: [Vec<f32>; 36] = std::array::from_fn(|_| Vec::new());
     for s in rotate {
         let p = model.normalize(s.raw, stick);
         let q = [p[0] - rest.center[0], p[1] - rest.center[1]];
         let r = len(q);
         if r >= 0.5 {
-            let k = sector(q[1].atan2(q[0]), 36);
-            r_max[k] = r_max[k].max(r);
+            by_sector[sector(q[1].atan2(q[0]), 36)].push(r);
         }
     }
-    r_max
+    by_sector.map(|mut v| {
+        let max = v.iter().copied().fold(0.0, f32::max);
+        v.retain(|&r| r >= 0.85 * max);
+        v.sort_by(f32::total_cmp);
+        v.get(v.len() / 2).copied().unwrap_or(0.0)
+    })
 }
 
 /// Après un relâchement à l'index `i` : première fenêtre de SETTLE_WIN (≥ 3 échantillons)
