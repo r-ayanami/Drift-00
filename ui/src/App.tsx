@@ -373,6 +373,9 @@ function PadScreen(props: { pad: Selected; onBack: () => void; drivers: Drivers 
   const [reactivity, setReactivity] = useStored<Reactivity>("reactivity", "normal");
   const [stats, setStats] = useState<LiveStats | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [perm, setPerm] = useState(false);
+  const wiz = useRef<WizardHandle | null>(null);
+  const [wizHints, setWizHints] = useState<WizardHints>({ ok: "Commencer", okEnabled: true, back: "Annuler" });
   const active = useRef(false);
 
   const keys = PAD_KEYS[pad.model] ?? SONY;
@@ -468,9 +471,11 @@ function PadScreen(props: { pad: Selected; onBack: () => void; drivers: Drivers 
     onBack();
   };
 
-  const confirm = calib ? nextStep : startCalib;
-  useKeys({ Enter: confirm, " ": toggleLive, Escape: back });
-  padActions.current = { ok: confirm, back, alt: toggleLive };
+  const confirm = perm ? () => wiz.current?.ok() : calib ? nextStep : startCalib;
+  const goBack = perm ? () => wiz.current?.back() : back;
+  const alt = perm ? undefined : toggleLive;
+  useKeys({ Enter: confirm, " ": alt, Escape: goBack });
+  padActions.current = { ok: confirm, back: goBack, alt: alt ?? (() => {}) };
   const [gOk, gBack, gAlt] = keys.glyph;
 
   const both = pad.sticks.every(Boolean);
@@ -480,10 +485,21 @@ function PadScreen(props: { pad: Selected; onBack: () => void; drivers: Drivers 
     <Screen
       title="Calibration des sticks"
       subtitle={MODEL_LABEL[pad.model] ?? pad.model}
-      status={live || calib ? <span className={`status ${live ? "on" : ""}`}>{live ? "Correction active" : `Étape ${calib!.step + 1} sur 3`}</span> : undefined}
+      status={
+        perm ? (
+          <span className="status">Calibration permanente</span>
+        ) : live || calib ? (
+          <span className={`status ${live ? "on" : ""}`}>{live ? "Correction active" : `Étape ${calib!.step + 1} sur 3`}</span>
+        ) : undefined
+      }
       notice={notice}
       hints={
-        calib
+        perm
+          ? [
+              { key: "Échap", pad: gBack, label: wizHints.back, on: goBack },
+              { key: "Entrée", pad: gOk, label: wizHints.ok, on: confirm, disabled: !wizHints.okEnabled },
+            ]
+          : calib
           ? [
               { key: "Échap", pad: gBack, label: "Annuler", on: cancelCalib },
               { key: "Entrée", pad: gOk, label: last ? "Voir le résultat" : "Étape suivante", on: nextStep, disabled: !calib.can_next },
@@ -495,6 +511,22 @@ function PadScreen(props: { pad: Selected; onBack: () => void; drivers: Drivers 
             ]
       }
     >
+      {perm ? (
+        <SonyWizard
+          sticks={pad.sticks}
+          tele={tele}
+          glyphOk={gOk}
+          handle={wiz}
+          onHints={setWizHints}
+          onInvalidate={() => setCal(null)}
+          onExit={(n, recalibrate) => {
+            setPerm(false);
+            setNotice(n);
+            if (recalibrate) void startCalib();
+          }}
+        />
+      ) : (
+      <>
       {!calib && !live && panel}
       {calib ? (
         <CalibStep
@@ -589,8 +621,10 @@ function PadScreen(props: { pad: Selected; onBack: () => void; drivers: Drivers 
             {cal && drivers && !drivers.vigem && " · Installe la manette virtuelle pour activer la correction."}
           </p>
         </section>
-        {!live && <FlashPanel hasCal={!!cal} onInvalidate={() => setCal(null)} />}
+        {!live && <FlashPanel hasCal={!!cal} onSony={() => (setNotice(null), setPerm(true))} />}
         </div>
+      )}
+      </>
       )}
     </Screen>
   );
@@ -598,40 +632,11 @@ function PadScreen(props: { pad: Selected; onBack: () => void; drivers: Drivers 
 
 type FlashInfo = { kind: "sony" | "switch" | "none"; reason: string | null; backup: string | null };
 
-/** Calibration interne DS4 / DualSense : chaque étape envoie ses commandes en sortant. */
-const SONY_STEPS: { title: string; text: string; button: string; run: string[] }[] = [
-  {
-    title: "Lâche les deux sticks",
-    text: "Pose la manette sur la table et ne touche plus aux sticks.",
-    button: "Commencer",
-    run: ["center_begin", "center_sample"],
-  },
-  ...[1, 2, 3].map((i) => ({
-    title: "Bouge les sticks, puis lâche-les",
-    text: `Fais tourner les deux sticks dans tous les sens, puis retire tes pouces. (${i}/3)`,
-    button: "Continuer",
-    run: i === 3 ? ["center_sample", "center_end", "range_begin"] : ["center_sample"],
-  })),
-  {
-    title: "Fais des cercles le long du bord",
-    text: "Plusieurs tours lents avec chaque stick, contre le bord mais sans forcer.",
-    button: "Terminé",
-    run: ["range_end"],
-  },
-  {
-    title: "Vérifie, puis enregistre",
-    text: "La nouvelle calibration est déjà active, mais seulement jusqu'à ce que tu débranches la manette. Vérifie les points des sticks au-dessus (au repos, ils doivent être au centre), puis enregistre-la.",
-    button: "Enregistrer dans la manette",
-    run: ["save"],
-  },
-];
-
-function FlashPanel({ hasCal, onInvalidate }: { hasCal: boolean; onInvalidate: () => void }) {
+function FlashPanel({ hasCal, onSony }: { hasCal: boolean; onSony: () => void }) {
   const [info, setInfo] = useState<FlashInfo | null>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [confirm, setConfirm] = useState<string | null>(null);
-  const [sony, setSony] = useState<number | null>(null);
   const refresh = () => invoke<FlashInfo>("flash_info").then(setInfo, () => setInfo(null));
   useEffect(() => void refresh(), []);
   if (!info) return null;
@@ -669,18 +674,6 @@ function FlashPanel({ hasCal, onInvalidate }: { hasCal: boolean; onInvalidate: (
       </button>
     );
 
-  const sonyNext = async () => {
-    if (sony === null) return;
-    const step = SONY_STEPS[sony];
-    const ok = await run(async () => {
-      for (const s of step.run) await invoke("flash_sony", { step: s });
-    }, sony === SONY_STEPS.length - 1 ? "Enregistrée dans la manette : elle reste calibrée sur console. Refais la calibration Drift-00 pour la correction sur PC." : "");
-    if (!ok) return setSony(null);
-    if (step.run.includes("center_end")) onInvalidate();
-    setMsg((m) => (m?.text ? m : null));
-    setSony(sony + 1 < SONY_STEPS.length ? sony + 1 : null);
-  };
-
   return (
     <section className="panel flash">
       <div>
@@ -692,39 +685,16 @@ function FlashPanel({ hasCal, onInvalidate }: { hasCal: boolean; onInvalidate: (
       {info.kind === "sony" &&
         (info.reason ? (
           <p className="muted">{info.reason}</p>
-        ) : sony === null ? (
+        ) : (
           <>
-            <p>La manette se recalibre elle-même, guidée par Drift-00, puis garde le résultat en mémoire.</p>
-            <p className="muted small">
-              Pas de retour à la calibration d'origine, mais tu peux recalibrer quand tu veux. Garde le câble branché. Copies non
-              officielles non prises en charge.
-            </p>
+            <p>Ta manette se recalibre elle-même, guidée pas à pas : centre, course des sticks, puis enregistrement. Environ 1 minute.</p>
+            <p className="muted small">Rien n'est écrit avant la dernière étape. Garde le câble branché. Copies non officielles non prises en charge.</p>
             <div className="flash-actions">
-              <button className="action secondary" onClick={() => (setMsg(null), setSony(0))} disabled={busy}>
-                Lancer la calibration interne
+              <button className="action secondary" onClick={onSony} disabled={busy}>
+                Commencer
               </button>
             </div>
           </>
-        ) : (
-          <div className="sony-step">
-            <span className="muted small">
-              Étape {sony + 1} sur {SONY_STEPS.length}
-            </span>
-            <strong>{SONY_STEPS[sony].title}</strong>
-            <p>{SONY_STEPS[sony].text}</p>
-            <div className="flash-actions">
-              {sony === SONY_STEPS.length - 1 ? (
-                guarded("sony-save", SONY_STEPS[sony].button, sonyNext)
-              ) : (
-                <button className="action" onClick={sonyNext} disabled={busy}>
-                  {busy ? "…" : SONY_STEPS[sony].button}
-                </button>
-              )}
-              <button className="link" onClick={() => setSony(null)} disabled={busy}>
-                Abandonner
-              </button>
-            </div>
-          </div>
         ))}
 
       {info.kind === "switch" && (
@@ -753,6 +723,257 @@ function FlashPanel({ hasCal, onInvalidate }: { hasCal: boolean; onInvalidate: (
 
       {msg && msg.text && <p className={`flash-msg ${msg.ok ? "ok" : "bad"}`}>{msg.text}</p>}
     </section>
+  );
+}
+
+type WizardHandle = { ok: () => void; back: () => void };
+type WizardHints = { ok: string; okEnabled: boolean; back: string };
+type WizPhase = "intro" | "rest" | "flick" | "range" | "verify" | "confirm" | "saving" | "done" | "error";
+const FLICKS = 3;
+const emptyRing = () => [Array(36).fill(false) as boolean[], Array(36).fill(false) as boolean[]];
+
+/**
+ * Calibration permanente DS4 / DualSense, guidée comme la calibration Drift-00 : chaque étape
+ * avance d'elle-même quand l'appli voit le geste demandé (sticks lâchés, poussés puis relâchés,
+ * tour complet). ✕ continue, ○ annule. Rien n'est écrit dans la manette avant « Enregistrer ».
+ */
+function SonyWizard(props: {
+  sticks: [boolean, boolean];
+  tele: Tele | null;
+  glyphOk: string;
+  handle: React.MutableRefObject<WizardHandle | null>;
+  onHints: (h: WizardHints) => void;
+  onInvalidate: () => void;
+  onExit: (notice: string | null, recalibrate: boolean) => void;
+}) {
+  const { sticks, tele, glyphOk, handle, onHints, onInvalidate, onExit } = props;
+  const [phase, setPhase] = useState<WizPhase>("intro");
+  const [flicks, setFlicks] = useState(0);
+  const [progress, setProgress] = useState(0);
+  const [error, setError] = useState<string | null>(null);
+  const busy = useRef(false);
+  const hist = useRef<Vec2[][]>([[], []]);
+  const pushed = useRef([false, false]);
+  const stillSince = useRef<number | null>(null);
+  const ring = useRef(emptyRing());
+  const touched = useRef(false); // la manette a commencé sa calibration interne
+  const active = [0, 1].filter((s) => sticks[s]);
+  const r = (s: number) => (tele ? Math.hypot(...tele.raw[s]) : 1);
+
+  const run = async (...steps: string[]) => {
+    for (const step of steps) await invoke("flash_sony", { step });
+  };
+  const fail = (e: unknown) => {
+    setError(String(e));
+    setPhase("error");
+  };
+  /** Prélève un point de repos ; avance d'étape quand il y en a assez. */
+  const sample = async () => {
+    busy.current = true;
+    stillSince.current = null;
+    hist.current = [[], []];
+    try {
+      if (phase === "rest") {
+        touched.current = true;
+        await run("center_begin", "center_sample");
+        setPhase("flick");
+      } else {
+        await run("center_sample");
+        pushed.current = [false, false];
+        if (flicks + 1 >= FLICKS) {
+          await run("center_end", "range_begin");
+          onInvalidate();
+          ring.current = emptyRing();
+          setPhase("range");
+        } else {
+          setFlicks(flicks + 1);
+        }
+      }
+      setProgress(0);
+    } catch (e) {
+      fail(e);
+    } finally {
+      busy.current = false;
+    }
+  };
+
+  // Suit les gestes en direct (télémétrie 60 Hz).
+  useEffect(() => {
+    if (!tele || busy.current) return;
+    for (const s of active) {
+      const h = hist.current[s];
+      h.push(tele.raw[s]);
+      if (h.length > 30) h.shift();
+    }
+    const still = active.every((s) => {
+      const h = hist.current[s];
+      if (h.length < 20) return false;
+      const span = (k: number) => Math.max(...h.map((p) => p[k])) - Math.min(...h.map((p) => p[k]));
+      return span(0) < 0.03 && span(1) < 0.03;
+    });
+    if (phase === "rest" || phase === "flick") {
+      if (phase === "flick") active.forEach((s) => r(s) > 0.6 && (pushed.current[s] = true));
+      const ready = active.every((s) => r(s) < 0.35 && (phase === "rest" || pushed.current[s]));
+      if (ready && still) {
+        stillSince.current ??= performance.now();
+        const p = Math.min(1, (performance.now() - stillSince.current) / 700);
+        setProgress(p);
+        if (p >= 1) void sample();
+      } else {
+        stillSince.current = null;
+        setProgress(phase === "flick" ? (active.filter((s) => pushed.current[s]).length / active.length) * 0.5 : 0);
+      }
+    } else if (phase === "range") {
+      for (const s of active) {
+        const [x, y] = tele.raw[s];
+        if (Math.hypot(x, y) > 0.7) ring.current[s][((Math.round(Math.atan2(y, x) / (Math.PI / 18)) % 36) + 36) % 36] = true;
+      }
+      setProgress(Math.min(...active.map((s) => ring.current[s].filter(Boolean).length)) / 36);
+    }
+  }, [tele]);
+
+  const centered = active.map((s) => r(s) < 0.08);
+  const ok = async () => {
+    if (busy.current) return;
+    switch (phase) {
+      case "intro":
+        hist.current = [[], []];
+        return setPhase("rest");
+      case "range":
+        if (progress < 0.9) return;
+        busy.current = true;
+        try {
+          await run("range_end");
+          setPhase("verify");
+        } catch (e) {
+          fail(e);
+        } finally {
+          busy.current = false;
+        }
+        return;
+      case "verify":
+        return setPhase("confirm");
+      case "confirm":
+        busy.current = true;
+        setPhase("saving");
+        try {
+          await run("save");
+          setPhase("done");
+        } catch (e) {
+          fail(e);
+        } finally {
+          busy.current = false;
+        }
+        return;
+      case "done":
+        return onExit(null, true);
+      case "error":
+        setError(null);
+        setFlicks(0);
+        return setPhase("intro");
+    }
+  };
+  const back = () => {
+    if (busy.current) return;
+    if (phase === "confirm") return setPhase("verify");
+    if (phase === "done") return onExit(null, false);
+    const pending = touched.current && phase !== "error";
+    onExit(
+      pending ? "Calibration permanente annulée : débranche puis rebranche la manette pour retrouver son ancienne calibration." : null,
+      false,
+    );
+  };
+  handle.current = { ok, back };
+
+  const okEnabled = phase === "intro" || phase === "verify" || phase === "confirm" || phase === "done" || phase === "error" || (phase === "range" && progress >= 0.9);
+  const okLabel = { intro: "Commencer", rest: "…", flick: "…", range: "Terminé", verify: "Enregistrer…", confirm: "Enregistrer", saving: "…", done: "Recalibrer pour le PC", error: "Recommencer" }[phase];
+  const backLabel = phase === "confirm" ? "Retour" : phase === "done" || phase === "error" ? "Fermer" : "Annuler";
+  useEffect(() => onHints({ ok: okLabel, okEnabled, back: backLabel }), [okLabel, okEnabled, backLabel]);
+
+  const stage = { intro: -1, rest: 0, flick: 0, range: 1, verify: 2, confirm: 2, saving: 2, done: 3, error: -1 }[phase];
+  const text: Record<WizPhase, [string, string]> = {
+    intro: ["Calibration permanente", "Ta manette va se recalibrer elle-même, puis garder le résultat en mémoire pour la console. Environ 1 minute. Rien n'est écrit avant la dernière étape : tu peux annuler à tout moment."],
+    rest: ["Lâche les deux sticks", "Pose la manette et ne touche plus aux sticks."],
+    flick: ["Pousse les sticks, puis lâche-les", `Pousse les deux sticks à fond, puis retire tes pouces. Change de direction à chaque fois. (${Math.min(flicks + 1, FLICKS)}/${FLICKS})`],
+    range: ["Fais tourner les sticks contre le bord", "Plusieurs tours lents avec chaque stick, sans forcer."],
+    verify: ["Vérifie le résultat", "Lâche les sticks : ils doivent revenir au centre. La nouvelle calibration est active, mais pas encore enregistrée."],
+    confirm: ["Enregistrer dans la manette ?", "L'ancienne calibration sera remplacée. Garde le câble branché pendant l'enregistrement."],
+    saving: ["Enregistrement…", "Ne débranche pas la manette."],
+    done: ["C'est enregistré", "Ta manette reste calibrée sur console, même sans PC. Ses valeurs ont changé : refais la calibration Drift-00 pour la correction sur PC."],
+    error: ["La calibration a échoué", error ?? ""],
+  };
+  const status =
+    phase === "rest"
+      ? progress > 0 ? "Mesure du centre…" : "En attente des sticks au repos…"
+      : phase === "flick"
+        ? progress >= 0.5 ? "Bien. Lâche les sticks…" : "Pousse les sticks à fond…"
+        : phase === "range"
+          ? progress >= 0.9 ? `✓ Tour complet : relâche les sticks et appuie sur ${glyphOk}` : `${Math.round(progress * 100)} % du tour`
+          : phase === "verify"
+            ? centered.every(Boolean) ? "✓ Les sticks reviennent au centre" : "Lâche complètement les sticks"
+            : phase === "error"
+              ? "Rien n'a été enregistré. Débrancher la manette rétablit son ancienne calibration."
+              : null;
+
+  const note = (s: number) =>
+    phase === "flick"
+      ? pushed.current[s] ? "Poussé ✓ — lâche-le" : "Pousse-le à fond"
+      : phase === "verify" || phase === "confirm"
+        ? centered[active.indexOf(s)] ? "Centré ✓" : "Pas encore au centre"
+        : phase === "range"
+          ? `${Math.round((ring.current[s].filter(Boolean).length / 36) * 100)} % du tour`
+          : phase === "rest"
+            ? "Au repos"
+            : "Bouge le stick : le point suit sa position.";
+
+  return (
+    <>
+      <section className={`instruction ${stage >= 0 && stage < 3 ? "active" : ""}`}>
+        {stage >= 0 && (
+          <ol className="stepper">
+            {["Centre", "Course", "Enregistrer"].map((label, i) => (
+              <li key={i} className={i < stage ? "done" : i === stage ? "current" : ""}>
+                <span>{i < stage ? "✓" : i + 1}</span>
+                {label}
+              </li>
+            ))}
+          </ol>
+        )}
+        <h2>{text[phase][0]}</h2>
+        <p>{text[phase][1]}</p>
+        {(phase === "rest" || phase === "flick" || phase === "range") && (
+          <div className={`progress ${phase === "range" && progress >= 0.9 ? "complete" : ""}`}>
+            <div style={{ width: `${progress * 100}%` }} />
+          </div>
+        )}
+        {status && <p className={`step-status ${status.startsWith("✓") ? "ok" : ""}`}>{status}</p>}
+        {okEnabled && (
+          <div className="cta">
+            <button className="action" onClick={ok}>
+              {okLabel}
+            </button>
+            <button className="action secondary" onClick={back}>
+              {backLabel}
+            </button>
+          </div>
+        )}
+      </section>
+      <div className="sticks">
+        {active.map((s) => (
+          <StickCard
+            key={s}
+            label={s === 0 ? "Stick gauche" : "Stick droit"}
+            raw={tele?.raw[s]}
+            out={null}
+            summary={null}
+            dirs={null}
+            ring={phase === "range" ? ring.current[s] : null}
+            measuring={false}
+            note={note(s)}
+          />
+        ))}
+      </div>
+    </>
   );
 }
 
@@ -807,8 +1028,9 @@ function StickCard(props: {
   dirs: boolean[] | null;
   ring: boolean[] | null;
   measuring: boolean;
+  note?: string;
 }) {
-  const { label, raw, out, summary: s, dirs, ring, measuring } = props;
+  const { label, raw, out, summary: s, dirs, ring, measuring, note } = props;
   const issues = s
     ? [
         Math.hypot(...s.center) > 0.04 && "centre décalé",
@@ -846,6 +1068,8 @@ function StickCard(props: {
                 </dd>
               </dl>
             </>
+          ) : note ? (
+            <p className={note.includes("✓") ? "ok-text" : "muted"}>{note}</p>
           ) : dirs ? (
             <p className="muted">{dirs.filter(Boolean).length}/8 directions validées</p>
           ) : ring ? (
