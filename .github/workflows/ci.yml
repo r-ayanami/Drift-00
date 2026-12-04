@@ -27,6 +27,10 @@ jobs:
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libudev-dev
       - uses: Swatinem/rust-cache@v2
       - run: npm ci
+      - name: Pilotes embarqués (exigés par la configuration Windows)
+        if: matrix.platform == 'windows-latest'
+        shell: pwsh
+        run: ./scripts/fetch-drivers.ps1
       - run: npm run build
       - name: Tests
         run: cargo test --release -p drift-core -p drift-rt
