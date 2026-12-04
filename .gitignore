@@ -1,0 +1,8 @@
+node_modules/
+dist/
+target/
+# Installeurs des pilotes : récupérés par scripts/fetch-drivers.ps1 (empreintes vérifiées)
+src-tauri/drivers/
+src-tauri/gen/
+.claude/
+.impeccable/
