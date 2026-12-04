@@ -16,8 +16,6 @@
 
   --glass: rgba(255, 255, 255, 0.38);
   --glass-strong: rgba(255, 255, 255, 0.62);
-  --prism-edge: 0.6;
-  --prism-sheen: 1;
   --glass-border: rgba(255, 255, 255, 0.7);
   --glass-shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 12px 32px rgba(0, 0, 0, 0.06);
 
@@ -53,8 +51,6 @@
 
   --glass: rgba(16, 16, 16, 0.3);
   --glass-strong: rgba(36, 36, 36, 0.55);
-  --prism-edge: 0.6;
-  --prism-sheen: 0.9;
   --glass-border: rgba(255, 255, 255, 0.09);
   --glass-shadow: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 16px 40px rgba(0, 0, 0, 0.45);
 
@@ -114,42 +110,6 @@ button { font: inherit; color: inherit; }
   backdrop-filter: blur(28px) saturate(120%);
   border: 1px solid var(--glass-border);
   box-shadow: var(--glass-shadow);
-}
-
-/* Effet prisme : liseré irisé sur le bord du verre et deux reflets qui décomposent la lumière. */
-.panel, .stick-card, .pad-card, .drivers { position: relative; isolation: isolate; }
-.panel::before, .stick-card::before, .pad-card::before, .drivers::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  padding: 1px;
-  border-radius: inherit;
-  pointer-events: none;
-  opacity: var(--prism-edge);
-  background: linear-gradient(
-    120deg,
-    rgba(255, 120, 120, 0.9),
-    rgba(255, 214, 120, 0.8) 16%,
-    rgba(140, 255, 196, 0.7) 32%,
-    rgba(120, 196, 255, 0.85) 50%,
-    rgba(204, 146, 255, 0.85) 68%,
-    rgba(255, 255, 255, 0.15) 86%
-  );
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
-  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
-}
-.panel::after, .stick-card::after, .pad-card::after, .drivers::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  border-radius: inherit;
-  pointer-events: none;
-  opacity: var(--prism-sheen);
-  background:
-    linear-gradient(115deg, transparent 18%, rgba(255, 140, 140, 0.08) 24%, rgba(255, 228, 140, 0.08) 27%, rgba(150, 255, 210, 0.08) 30%, rgba(140, 190, 255, 0.09) 33%, transparent 39%),
-    linear-gradient(115deg, transparent 58%, rgba(210, 160, 255, 0.07) 63%, rgba(140, 200, 255, 0.07) 66%, rgba(255, 255, 255, 0.07) 69%, transparent 74%);
 }
 
 /* ───────────── Structure ───────────── */
