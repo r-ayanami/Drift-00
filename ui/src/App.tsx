@@ -43,29 +43,24 @@ function useStored<T>(key: string, initial: T): [T, (v: T) => void] {
   }];
 }
 
-type ThemePref = "system" | "light" | "dark";
+type ThemePref = "light" | "dark";
 const THEMES: { value: ThemePref; label: string }[] = [
-  { value: "system", label: "Auto" },
   { value: "light", label: "Clair" },
   { value: "dark", label: "Sombre" },
 ];
 
-/** Thème choisi (Auto = celui de Windows), appliqué à la page et à la barre de titre. */
+/** Thème choisi, appliqué à la page et à la barre de titre. Au premier lancement : celui de Windows. */
 function ThemeToggle() {
-  const [pref, setPref] = useStored<ThemePref>("theme", "system");
+  const [stored, setPref] = useStored<string>("theme", matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+  // Ancien réglage « Auto » (v2.5 bêta) : résolu une fois selon Windows.
+  const pref: ThemePref = stored === "light" || stored === "dark" ? stored : matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
   useEffect(() => {
-    const mq = matchMedia("(prefers-color-scheme: dark)");
-    const apply = () => {
-      document.documentElement.dataset.theme = pref === "dark" || (pref === "system" && mq.matches) ? "dark" : "light";
-    };
-    apply();
-    mq.addEventListener("change", apply);
+    document.documentElement.dataset.theme = pref;
     try {
-      getCurrentWindow().setTheme(pref === "system" ? null : pref).catch(() => {});
+      getCurrentWindow().setTheme(pref).catch(() => {});
     } catch {
       // hors de Tauri (aperçu navigateur) : pas de barre de titre à régler
     }
-    return () => mq.removeEventListener("change", apply);
   }, [pref]);
   return (
     <div className="seg compact" role="radiogroup" aria-label="Thème">
@@ -200,17 +195,14 @@ function Backdrop() {
       <div className="halftone" />
       <svg className="liquid" viewBox="0 0 1200 800" preserveAspectRatio="xMidYMid slice">
         <defs>
-          <filter id="soft" x="-50%" y="-50%" width="200%" height="200%">
+          {/* Zone de filtre sur toute la scène : sinon le flou est coupé net au bord de la forme. */}
+          <filter id="soft" filterUnits="userSpaceOnUse" x="-600" y="-600" width="2400" height="2000">
             <feGaussianBlur stdDeviation="42" />
-          </filter>
-          <filter id="softer" x="-50%" y="-50%" width="200%" height="200%">
-            <feGaussianBlur stdDeviation="14" />
           </filter>
         </defs>
         <g fill="none" strokeLinecap="round">
           <path filter="url(#soft)" className="l1" strokeWidth="170" d="M720 -80 C 640 140, 980 230, 1260 110" />
           <path filter="url(#soft)" className="l2" strokeWidth="120" d="M500 880 C 560 600, 760 560, 820 360 C 870 190, 1030 270, 1280 320" />
-          <path filter="url(#softer)" className="l3" strokeWidth="40" d="M790 700 C 850 620, 960 610, 1020 650" />
         </g>
       </svg>
       <div className="grain" />

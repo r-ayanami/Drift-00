@@ -7,8 +7,8 @@
     <script>
       // Thème appliqué avant le premier affichage : pas de flash blanc en mode sombre.
       try {
-        const t = JSON.parse(localStorage.getItem("theme") || '"system"');
-        const dark = t === "dark" || (t === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
+        const t = JSON.parse(localStorage.getItem("theme") || "null");
+        const dark = t === "dark" || (t !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
         document.documentElement.dataset.theme = dark ? "dark" : "light";
       } catch {}
     </script>
