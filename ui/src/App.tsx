@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 
 type Vec2 = [number, number];
 type PadInfo = { index: number; model: string; name: string };
@@ -40,6 +41,41 @@ function useStored<T>(key: string, initial: T): [T, (v: T) => void] {
     setV(nv);
     localStorage.setItem(key, JSON.stringify(nv));
   }];
+}
+
+type ThemePref = "system" | "light" | "dark";
+const THEMES: { value: ThemePref; label: string }[] = [
+  { value: "system", label: "Auto" },
+  { value: "light", label: "Clair" },
+  { value: "dark", label: "Sombre" },
+];
+
+/** Thème choisi (Auto = celui de Windows), appliqué à la page et à la barre de titre. */
+function ThemeToggle() {
+  const [pref, setPref] = useStored<ThemePref>("theme", "system");
+  useEffect(() => {
+    const mq = matchMedia("(prefers-color-scheme: dark)");
+    const apply = () => {
+      document.documentElement.dataset.theme = pref === "dark" || (pref === "system" && mq.matches) ? "dark" : "light";
+    };
+    apply();
+    mq.addEventListener("change", apply);
+    try {
+      getCurrentWindow().setTheme(pref === "system" ? null : pref).catch(() => {});
+    } catch {
+      // hors de Tauri (aperçu navigateur) : pas de barre de titre à régler
+    }
+    return () => mq.removeEventListener("change", apply);
+  }, [pref]);
+  return (
+    <div className="seg compact" role="radiogroup" aria-label="Thème">
+      {THEMES.map((t) => (
+        <button key={t.value} role="radio" aria-checked={pref === t.value} className={pref === t.value ? "on" : ""} onClick={() => setPref(t.value)}>
+          {t.label}
+        </button>
+      ))}
+    </div>
+  );
 }
 
 const savedDate = (secs: number) =>
@@ -160,7 +196,10 @@ function Screen(props: { title: string; subtitle?: string; status?: ReactNode; n
           <h1>{props.title}</h1>
           {props.subtitle && <p className="subtitle">{props.subtitle}</p>}
         </div>
-        {props.status}
+        <div className="header-tools">
+          {props.status}
+          <ThemeToggle />
+        </div>
       </header>
       {props.notice && <div className="notice">{props.notice}</div>}
       <main>{props.children}</main>
@@ -490,8 +529,9 @@ function PadScreen(props: { pad: Selected; onBack: () => void; drivers: Drivers 
             <input type="range" min={0} max={0.3} step={0.01} value={gameDz} disabled={live} onChange={(e) => setGameDz(+e.target.value)} />
             <output>{Math.round(gameDz * 100)} %</output>
           </label>
-          <div className="segmented" role="radiogroup" aria-label="Réactivité">
+          <div className="segmented">
             <span>Réactivité</span>
+            <div className="seg" role="radiogroup" aria-label="Réactivité">
             {REACTIVITY.map((r) => (
               <button
                 key={r.value}
@@ -505,6 +545,7 @@ function PadScreen(props: { pad: Selected; onBack: () => void; drivers: Drivers 
                 {r.label}
               </button>
             ))}
+            </div>
           </div>
           <p className="muted">
             {stats

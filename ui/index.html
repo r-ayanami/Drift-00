@@ -4,6 +4,14 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Drift-00</title>
+    <script>
+      // Thème appliqué avant le premier affichage : pas de flash blanc en mode sombre.
+      try {
+        const t = JSON.parse(localStorage.getItem("theme") || '"system"');
+        const dark = t === "dark" || (t === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
+        document.documentElement.dataset.theme = dark ? "dark" : "light";
+      } catch {}
+    </script>
   </head>
   <body>
     <div id="root"></div>
