@@ -1,0 +1,2 @@
+# udev lit mal les fins de ligne Windows
+*.rules text eol=lf
