@@ -70,7 +70,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     println!("Manette Xbox 360 virtuelle active ({rate:.0} Hz). Ctrl+C pour arrêter.");
-    let st = pipeline::run(&mut src, filters, &STOP, |_, _| {})?;
+    let st = pipeline::run(&mut src, filters, &STOP, |_, _, _| {})?;
     println!("{} reports, latence ajoutée : moyenne {:.1} µs, max {:.1} µs", st.reports, st.mean_us, st.max_us);
     Ok(())
 }

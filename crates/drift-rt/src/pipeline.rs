@@ -17,12 +17,12 @@ pub struct Stats {
 
 /// Tourne jusqu'à ce que `stop` passe à true ou que la manette se déconnecte.
 /// La manette virtuelle est débranchée au retour (Drop de `Xbox360Wired`).
-/// `on_tick(brut, corrigé)` est appelé dans le thread temps réel : il ne doit jamais bloquer.
+/// `on_tick(brut, corrigé, boutons)` est appelé dans le thread temps réel : il ne doit jamais bloquer.
 pub fn run(
     src: &mut Source,
     mut filters: [Option<StickFilter>; 2],
     stop: &AtomicBool,
-    mut on_tick: impl FnMut(&[u16; 4], &[[f32; 2]; 2]),
+    mut on_tick: impl FnMut(&[u16; 4], &[[f32; 2]; 2], u16),
 ) -> Result<Stats, Box<dyn Error>> {
     let mut pad = plug_virtual_pad()?;
     // Une manette Xbox physique se lit via XInput, comme notre manette virtuelle : il faut
@@ -77,7 +77,7 @@ pub fn run(
         }
 
         let dt = tick.elapsed();
-        on_tick(&raw, &s);
+        on_tick(&raw, &s, buttons);
         total += dt;
         st.max_us = st.max_us.max(dt.as_secs_f64() * 1e6);
         st.reports += 1;

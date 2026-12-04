@@ -26,7 +26,7 @@ struct Tele {
     model: Option<Model>,
     raw: [u16; 4],
     out: Option<[[f32; 2]; 2]>,
-    /// Boutons XInput, seulement en aperçu (en live ils vont au jeu, pas à l'UI).
+    /// Boutons XInput. L'interface ne s'en sert que quand sa fenêtre est au premier plan.
     buttons: u16,
     seq: u64,
 }
@@ -448,7 +448,7 @@ fn start_live(game_deadzone: f32, reactivity: String, app: AppHandle, state: Sta
                 }
             }
         };
-        match pipeline::run(&mut src, filters, &flag, |raw, out| publish(&tele, raw, Some(*out), 0)) {
+        match pipeline::run(&mut src, filters, &flag, |raw, out, buttons| publish(&tele, raw, Some(*out), buttons)) {
             Ok(st) => (src, Some(st)),
             Err(e) => {
                 let _ = app2.emit("live-error", e.to_string());

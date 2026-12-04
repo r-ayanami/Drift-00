@@ -382,6 +382,8 @@ function PadScreen(props: { pad: Selected; onBack: () => void; drivers: Drivers 
     setTele(t);
     const pressed = t.buttons & ~prevButtons.current; // front montant uniquement
     prevButtons.current = t.buttons;
+    // Seulement si Drift-00 est au premier plan : en jeu, les boutons ne servent qu'au jeu.
+    if (!document.hasFocus()) return;
     if (pressed & keys.ok) padActions.current.ok();
     else if (pressed & keys.back) padActions.current.back();
     else if (pressed & keys.alt) padActions.current.alt();
@@ -469,8 +471,7 @@ function PadScreen(props: { pad: Selected; onBack: () => void; drivers: Drivers 
   const confirm = calib ? nextStep : startCalib;
   useKeys({ Enter: confirm, " ": toggleLive, Escape: back });
   padActions.current = { ok: confirm, back, alt: toggleLive };
-  // En correction active les boutons vont au jeu : l'UI ne les reçoit pas, on affiche le clavier.
-  const [gOk, gBack, gAlt] = live ? [undefined, undefined, undefined] : keys.glyph;
+  const [gOk, gBack, gAlt] = keys.glyph;
 
   const both = pad.sticks.every(Boolean);
   const last = calib?.step === 2;
@@ -508,7 +509,7 @@ function PadScreen(props: { pad: Selected; onBack: () => void; drivers: Drivers 
           {live ? (
             <>
               <h2>Correction active</h2>
-              <p>Lance ton jeu. Point gris : stick réel · point bleu : ce que reçoit le jeu.</p>
+              <p>Lance ton jeu. Point gris : stick réel · point vert : ce que reçoit le jeu.</p>
               <div className="cta">
                 <button className="action secondary" onClick={toggleLive}>Arrêter la correction</button>
               </div>
