@@ -655,7 +655,7 @@ dependencies = [
 
 [[package]]
 name = "drift-00"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "drift-core",
  "drift-rt",
