@@ -1,5 +1,5 @@
-# Construit le setup.exe (avec les pilotes ViGEmBus et HidHide embarqués) et le publie
-# dans une Release GitHub à chaque tag : git tag v0.1.0 && git push origin v0.1.0
+# Construit les installeurs (Windows, macOS, Linux) et les publie dans une Release GitHub à
+# chaque tag : git tag v2.6.0 && git push origin v2.6.0
 name: Release
 
 on:
@@ -11,7 +11,17 @@ permissions:
 
 jobs:
   release:
-    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-latest
+            args: ""
+          - platform: macos-latest
+            args: "--target universal-apple-darwin" # Mac Apple Silicon et Intel
+          - platform: ubuntu-22.04
+            args: ""
+    runs-on: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@v4
 
@@ -21,12 +31,21 @@ jobs:
           cache: npm
 
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+
+      - name: Dépendances Linux
+        if: matrix.platform == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libudev-dev
 
       - uses: Swatinem/rust-cache@v2
 
       - run: npm ci
 
       - name: Récupérer les pilotes officiels (empreintes vérifiées)
+        if: matrix.platform == 'windows-latest'
         shell: pwsh
         run: ./scripts/fetch-drivers.ps1
 
@@ -40,6 +59,10 @@ jobs:
           tagName: ${{ github.ref_name }}
           releaseName: Drift-00 ${{ github.ref_name }}
           releaseBody: |
-            Télécharge **Drift-00_*_x64-setup.exe** ci-dessous et lance-le.
-            L'installeur installe aussi les pilotes nécessaires s'ils manquent (ViGEmBus et HidHide) ; un redémarrage peut être demandé.
+            **Windows** : `Drift-00_*_x64-setup.exe`. Installe aussi les pilotes de la correction en direct (ViGEmBus, HidHide).
+            **macOS** : `Drift-00_*_universal.dmg` (Apple Silicon et Intel). Non signé : clic droit sur l'app → Ouvrir la première fois.
+            **Linux** : `.deb` (Debian, Ubuntu…, avec la règle d'accès aux manettes) ou `.AppImage`.
+
+            Sur macOS et Linux : calibration, diagnostic et enregistrement dans la manette. La correction en direct est réservée à Windows.
           releaseDraft: false
+          args: ${{ matrix.args }}

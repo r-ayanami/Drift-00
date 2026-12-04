@@ -647,6 +647,8 @@ fn stop_live(app: AppHandle, state: State<AppState>) -> Result<Option<LiveStats>
 
 #[derive(Serialize)]
 struct DriverStatus {
+    /// Correction en direct possible sur ce système (manette virtuelle) : Windows uniquement.
+    live_supported: bool,
     vigem: bool,
     /// "missing" | "admin" | "ready"
     hidhide: &'static str,
@@ -657,6 +659,7 @@ struct DriverStatus {
 #[tauri::command]
 fn driver_status() -> DriverStatus {
     DriverStatus {
+        live_supported: cfg!(windows),
         vigem: pipeline::vigem_installed(),
         hidhide: match hidhide::access() {
             hidhide::Access::Missing => "missing",

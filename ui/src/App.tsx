@@ -86,7 +86,7 @@ type Progress = {
 };
 const FIRST_STEP: Progress = { step: 0, progress: 0, can_next: false, restarted: false, dirs: [null, null], ring: [null, null] };
 type LiveStats = { reports: number; mean_us: number; max_us: number };
-type Drivers = { vigem: boolean; hidhide: "missing" | "admin" | "ready"; can_relaunch: boolean };
+type Drivers = { live_supported: boolean; vigem: boolean; hidhide: "missing" | "admin" | "ready"; can_relaunch: boolean };
 type Hint = { key: string; pad?: string; label: string; on: () => void; disabled?: boolean };
 
 const MODEL_LABEL: Record<string, string> = {
@@ -160,7 +160,7 @@ export default function App() {
   const [drivers, setDrivers] = useState<Drivers | null>(null);
   const refreshDrivers = () => invoke<Drivers>("driver_status").then(setDrivers, () => {});
   useEffect(() => void refreshDrivers(), []);
-  const panel = drivers && <DriverPanel d={drivers} refresh={refreshDrivers} />;
+  const panel = drivers?.live_supported && <DriverPanel d={drivers} refresh={refreshDrivers} />;
   const [notice, setNotice] = useState<string | null>(null);
   useEvent("disconnected", () => {
     setPad(null);
@@ -619,7 +619,8 @@ function PadScreen(props: { pad: Selected; onBack: () => void; drivers: Drivers 
               : cal
                 ? `${cal.rate.toFixed(0)} reports par seconde`
                 : "La correction s'active après la calibration."}
-            {cal && drivers && !drivers.vigem && " · Installe la manette virtuelle pour activer la correction."}
+            {cal && drivers?.live_supported && !drivers.vigem && " · Installe la manette virtuelle pour activer la correction."}
+            {drivers && !drivers.live_supported && " · Correction en direct : Windows uniquement. Le diagnostic et l'enregistrement dans la manette fonctionnent ici."}
           </p>
         </section>
         {!live && <FlashPanel hasCal={!!cal} onSony={() => (setNotice(null), setPerm(true))} />}

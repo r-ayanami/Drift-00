@@ -1,0 +1,15 @@
+{
+  "bundle": {
+    "targets": [
+      "deb",
+      "appimage"
+    ],
+    "linux": {
+      "deb": {
+        "files": {
+          "/usr/lib/udev/rules.d/70-drift-00.rules": "linux/70-drift-00.rules"
+        }
+      }
+    }
+  }
+}

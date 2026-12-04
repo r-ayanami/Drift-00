@@ -29,11 +29,30 @@ Merci à [dualshock-tools](https://github.com/dualshock-tools/dualshock-tools.gi
 
 ## Installation
 
-1. Télécharge `Drift-00_x.y.z_x64-setup.exe` dans les [Releases](../../releases).
-2. Lance-le : il installe l'application **et les pilotes nécessaires** s'ils manquent ([ViGEmBus](https://github.com/nefarius/ViGEmBus) pour la manette virtuelle, [HidHide](https://github.com/nefarius/HidHide) pour masquer la manette physique). Un redémarrage peut être demandé.
-3. Lance **Drift-00 en administrateur** (requis pour le masquage HidHide).
+Tout se télécharge dans les [Releases](../../releases).
+
+| | Windows | macOS | Linux |
+|---|---|---|---|
+| Fichier | `Drift-00_x.y.z_x64-setup.exe` | `Drift-00_x.y.z_universal.dmg` | `.deb` ou `.AppImage` |
+| Calibration, diagnostic | oui | oui | oui |
+| Enregistrement dans la manette | oui | oui | oui |
+| Correction en direct | oui | non | non |
+
+La correction en direct a besoin d'une manette virtuelle : sur macOS, Apple ne l'autorise qu'avec un pilote signé par Apple ; sur Linux, elle n'est pas encore faite. Manettes Xbox et génériques : Windows uniquement.
+
+**Windows**
+1. Lance le setup : il installe l'application **et les pilotes nécessaires** s'ils manquent ([ViGEmBus](https://github.com/nefarius/ViGEmBus) pour la manette virtuelle, [HidHide](https://github.com/nefarius/HidHide) pour masquer la manette physique). Un redémarrage peut être demandé.
+2. Lance **Drift-00 en administrateur** (requis pour le masquage HidHide).
 
 L'installeur n'est pas signé : Windows SmartScreen peut afficher un avertissement (« Informations complémentaires » → « Exécuter quand même »).
+
+**macOS** (Apple Silicon et Intel, macOS 11 ou plus) : ouvre le `.dmg` et glisse Drift-00 dans Applications. L'app n'est pas signée : la première fois, clic droit sur l'app → **Ouvrir**.
+
+**Linux** : installe le `.deb` (`sudo apt install ./Drift-00_*.deb`), qui ajoute aussi une règle donnant accès aux manettes PlayStation et Nintendo. Avec l'`.AppImage`, copie cette règle toi-même pour éviter de lancer l'app en root :
+```sh
+sudo cp 70-drift-00.rules /etc/udev/rules.d/ && sudo udevadm control --reload && sudo udevadm trigger
+```
+(le fichier est dans `src-tauri/linux/` du dépôt), puis débranche et rebranche la manette.
 
 ## Utilisation
 

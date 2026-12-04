@@ -49,7 +49,8 @@ pub fn list(api: &HidApi) -> Vec<Entry> {
         let model = match Model::from_ids(d.vendor_id(), d.product_id()) {
             Some(m) => m,
             // Page « Generic Desktop », usage Joystick (4) ou Gamepad (5).
-            None if d.vendor_id() != MICROSOFT && d.usage_page() == 1 && matches!(d.usage(), 4 | 5) => Model::Generic,
+            // Lecture générique via le parseur HID de Windows : pas d'équivalent ailleurs pour l'instant.
+            None if cfg!(windows) && d.vendor_id() != MICROSOFT && d.usage_page() == 1 && matches!(d.usage(), 4 | 5) => Model::Generic,
             None => continue,
         };
         let name = match (model, d.product_string()) {
@@ -176,10 +177,50 @@ impl Source {
     }
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 fn u16_from_i16(v: i16) -> u16 {
     (v as i32 + 32768) as u16
 }
 
+/// shortcut: pas d'XInput ni de parseur HID générique hors Windows ; ces manettes n'y sont pas listées.
+#[cfg(not(windows))]
+pub mod xinput {
+    use super::*;
+    pub fn state(_: u32) -> Option<()> {
+        None
+    }
+    pub fn wired(_: u32) -> Option<bool> {
+        None
+    }
+    pub struct Reader {
+        pub(super) avoid: Option<u32>,
+    }
+    impl Reader {
+        pub fn new(_: u32) -> Self {
+            Self { avoid: None }
+        }
+        pub fn read(&mut self, timeout: Duration) -> Option<Frame> {
+            std::thread::sleep(timeout);
+            None
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub mod generic {
+    use super::*;
+    pub struct Parser;
+    impl Parser {
+        pub fn new(_: &str) -> io::Result<Self> {
+            Err(io::Error::other("manettes génériques : Windows uniquement"))
+        }
+        pub fn parse(&mut self, _: &[u8]) -> Option<Frame> {
+            None
+        }
+    }
+}
+
+#[cfg(windows)]
 pub mod xinput {
     use super::*;
     use windows_sys::Win32::UI::Input::XboxController::{
@@ -255,6 +296,7 @@ pub mod xinput {
     }
 }
 
+#[cfg(windows)]
 pub mod generic {
     //! Lecture d'une manette HID quelconque via HidP (le parseur de descripteurs de Windows).
     use super::*;

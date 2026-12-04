@@ -2,17 +2,31 @@
 //! et la manette physique masquée par HidHide.
 //! Usage (en administrateur, pour HidHide) : drift-live [index_manette] [deadzone_du_jeu 0..1]
 
+#![cfg_attr(not(windows), allow(unused))]
+
+#[cfg(not(windows))]
+fn main() {
+    eprintln!("drift-live : correction en direct disponible sur Windows uniquement.");
+}
+
+#[cfg(windows)]
 use drift_core::{
     analysis, capture, source,
     filter::{Params, StickFilter},
 };
+#[cfg(windows)]
 use drift_rt::{hidhide, pipeline};
+#[cfg(windows)]
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(windows)]
 use std::time::Duration;
+#[cfg(windows)]
 use windows_sys::Win32::{Foundation::BOOL, System::Console::SetConsoleCtrlHandler};
 
+#[cfg(windows)]
 static STOP: AtomicBool = AtomicBool::new(false);
 
+#[cfg(windows)]
 unsafe extern "system" fn on_ctrl(_: u32) -> BOOL {
     STOP.store(true, Ordering::Relaxed);
     // Fermeture de la console : Windows tue le process au retour, on laisse le main restaurer HidHide.
@@ -20,6 +34,7 @@ unsafe extern "system" fn on_ctrl(_: u32) -> BOOL {
     1
 }
 
+#[cfg(windows)]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     unsafe { SetConsoleCtrlHandler(Some(on_ctrl), 1) };
     let mut args = std::env::args().skip(1);

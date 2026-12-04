@@ -1,0 +1,6 @@
+# Drift-00 : accès aux manettes PlayStation (054C) et Nintendo (057E) pour l'utilisateur
+# connecté, en USB (ATTRS) comme en Bluetooth (KERNELS), sans droits administrateur.
+KERNEL=="hidraw*", ATTRS{idVendor}=="054c", MODE="0660", TAG+="uaccess"
+KERNEL=="hidraw*", KERNELS=="*054C:*", MODE="0660", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="057e", MODE="0660", TAG+="uaccess"
+KERNEL=="hidraw*", KERNELS=="*057E:*", MODE="0660", TAG+="uaccess"
