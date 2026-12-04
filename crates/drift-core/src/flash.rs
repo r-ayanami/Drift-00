@@ -74,22 +74,64 @@ fn be32(v: &[u8]) -> Option<u32> {
     Some(u32::from_be_bytes(v.get(..4)?.try_into().ok()?))
 }
 
-/// Exécute une étape et vérifie la réponse de la manette.
-pub fn sony_step(dev: &HidDevice, model: Model, step: SonyStep) -> io::Result<()> {
-    let (cmd, st1, st2) = if model == Model::Ds4 { (0x90, 0x91, Some(0x92)) } else { (0x82, 0x83, None) };
+impl SonyStep {
+    fn label(self) -> &'static str {
+        match self {
+            SonyStep::CenterBegin => "début du centre",
+            SonyStep::CenterSample => "mesure du centre",
+            SonyStep::CenterEnd => "fin du centre",
+            SonyStep::RangeBegin => "début de la course",
+            SonyStep::RangeEnd => "fin de la course",
+        }
+    }
+}
+
+/// Envoie une commande de calibration et lit l'état qui en résulte.
+fn sony_cmd(dev: &HidDevice, model: Model, args: [u8; 3]) -> io::Result<(Option<u32>, Option<u32>)> {
+    let cmd = if model == Model::Ds4 { 0x90 } else { 0x82 };
     let mut out = vec![cmd];
-    out.extend(step.args());
+    out.extend(args);
     hid(dev.send_feature_report(&out))?;
     sleep(Duration::from_millis(200));
+    sony_status(dev, model)
+}
+
+fn sony_status(dev: &HidDevice, model: Model) -> io::Result<(Option<u32>, Option<u32>)> {
+    if model == Model::Ds4 {
+        Ok((be32(&get_feature(dev, 0x91)?), be32(&get_feature(dev, 0x92)?)))
+    } else {
+        Ok((be32(&get_feature(dev, 0x83)?), None))
+    }
+}
+
+/// État : [rapport, 01, étape (1 = centre, 2 = course), état (1 = en cours, 2 = terminé)].
+/// Renvoie l'étape restée ouverte, s'il y en a une.
+fn open_stage(status: Option<u32>) -> Option<u8> {
+    let b = status?.to_be_bytes();
+    (b[1] == 1 && b[3] == 1 && matches!(b[2], 1 | 2)).then_some(b[2])
+}
+
+/// Exécute une étape et vérifie la réponse de la manette.
+pub fn sony_step(dev: &HidDevice, model: Model, step: SonyStep) -> io::Result<()> {
+    if step == SonyStep::CenterBegin {
+        // Une tentative interrompue peut laisser une étape ouverte : la manette refuse alors de
+        // recommencer. On la referme d'abord (temporaire : rien n'est enregistré avant sony_save).
+        if let Some(stage) = sony_status(dev, model).ok().and_then(|s| open_stage(s.0)) {
+            sony_cmd(dev, model, [2, 1, stage])?;
+        }
+    }
+    let (d1, d2) = sony_cmd(dev, model, step.args())?;
     let (e1, e2) = step.expect(model);
-    let d1 = be32(&get_feature(dev, st1)?);
-    let d2 = match st2 {
-        Some(id) => be32(&get_feature(dev, id)?),
-        None => None,
-    };
     if d1 != Some(e1) || (e2.is_some() && d2 != e2) {
+        let why = match open_stage(d1) {
+            Some(1) => "une calibration du centre est déjà en cours",
+            Some(2) => "une calibration de la course est déjà en cours",
+            _ => "réponse inattendue",
+        };
+        let code = d1.map_or("aucun".to_string(), |v| format!("{v:08X}"));
         return Err(err(format!(
-            "la manette a refusé l'étape {step:?} (réponse {d1:08x?} {d2:08x?}). Les copies non officielles ne prennent pas en charge la calibration."
+            "La manette a refusé l'étape « {} » ({why}, code {code}). Débranche puis rebranche la manette, puis réessaie.              Si ça persiste, c'est peut-être une copie non officielle : elles ne prennent pas en charge la calibration.",
+            step.label()
         )));
     }
     Ok(())
@@ -318,6 +360,14 @@ mod tests {
         for v in c.above.into_iter().chain(c.below) {
             assert!((1300..=1400).contains(&v), "{c:?}");
         }
+    }
+
+    #[test]
+    fn open_stage_detects_interrupted_calibration() {
+        assert_eq!(open_stage(Some(0x9101_0201)), Some(2)); // course commencée (l'erreur vue sur une vraie DS4)
+        assert_eq!(open_stage(Some(0x8301_0101)), Some(1)); // centre commencé, DualSense
+        assert_eq!(open_stage(Some(0x9101_0202)), None); // course terminée
+        assert_eq!(open_stage(None), None);
     }
 
     #[test]
