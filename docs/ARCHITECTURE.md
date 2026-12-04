@@ -152,7 +152,31 @@ jitter réduit, butée > 0,97, erreur d'angle < 1°.
 | Butée atteinte | 0,95 | 0,98-1,0 |
 | Erreur d'angle en butée | 1,3-1,4° | 0,15-0,25° |
 
-### 2.5 Flashage — garde-fous (étape 4)
+### 2.5 Sources d'entrée (v2, `crates/drift-core/src/source.rs`)
+
+- PlayStation / Nintendo : reports HID connus (device.rs).
+- Xbox et compatibles : API XInput, interrogée toutes les 0,5 ms ; l'indice de notre manette
+  virtuelle est exclu (`get_user_index`). Masquage : toute la pile de la manette (nœuds
+  `VID_045E` de classe XnaComposite / XboxComposite / HID « IG_ ») sauf celle issue d'un parent
+  `ROOT\` (ViGEmBus), puis redémarrage des nœuds de tête (`pnputil /restart-device`).
+- Autres manettes HID (usage Joystick/Gamepad) : HidP sur le descripteur ; stick gauche X/Y,
+  stick droit Z/Rz ou Rx/Ry (la paire qui repose au milieu), l'autre paire en gâchettes.
+  Tout est ramené sur 16 bits.
+
+### 2.6 Correction permanente (v2, `crates/drift-core/src/flash.rs`)
+
+- **DS4 / DualSense (USB)** : calibration interne de la manette, protocole dualshock-tools :
+  rapports 0x90/0x91/0x92 (DS4) ou 0x82/0x83 (DualSense) — centre (début, 4 prélèvements
+  après relâchement, fin), puis course (début, cercles, fin) ; chaque réponse est vérifiée.
+  Temporaire jusqu'à l'enregistrement NVS (déverrouillage puis verrouillage). Pas de lecture
+  de la calibration d'origine possible : on peut recalibrer, pas revenir en arrière.
+- **Pro Controller / Joy-Con** : calibration utilisateur SPI (`0x8010` gauche, `0x801B` droit :
+  magic `B2 A1` + 9 octets, 12 bits). Centre au repos, bord typique par axe −5 %. Sauvegarde
+  horodatée de `0x6000+0x60` et `0x8000+0x40` avant écriture (aucune écriture si elle échoue),
+  relecture après écriture, restauration de la sauvegarde ou effacement (retour usine).
+- **Xbox / génériques** : aucune calibration modifiable connue.
+
+### 2.7 Flashage — garde-fous initiaux — garde-fous (étape 4)
 
 - Switch : écrire dans la **zone de calibration utilisateur** SPI (`0x8010`, magic `B2 A1`), jamais
   dans la zone usine (`0x603D`). « Restaurer usine » = effacer le magic utilisateur → la manette

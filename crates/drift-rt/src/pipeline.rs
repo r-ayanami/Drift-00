@@ -1,8 +1,7 @@
 //! Boucle temps réel : report HID → filtres → manette Xbox 360 virtuelle (ViGEmBus).
 //! Pilotée par les reports (docs/ARCHITECTURE.md §1) : aucun timer, aucune allocation, aucun lock.
 
-use drift_core::{capture::raise_priority, device::Model, filter::StickFilter};
-use hidapi::HidDevice;
+use drift_core::{capture::raise_priority, filter::StickFilter, source::Source};
 use std::error::Error;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -20,25 +19,37 @@ pub struct Stats {
 /// La manette virtuelle est débranchée au retour (Drop de `Xbox360Wired`).
 /// `on_tick(brut, corrigé)` est appelé dans le thread temps réel : il ne doit jamais bloquer.
 pub fn run(
-    dev: &HidDevice,
-    model: Model,
+    src: &mut Source,
     mut filters: [Option<StickFilter>; 2],
     stop: &AtomicBool,
     mut on_tick: impl FnMut(&[u16; 4], &[[f32; 2]; 2]),
 ) -> Result<Stats, Box<dyn Error>> {
     let mut pad = plug_virtual_pad()?;
+    // Une manette Xbox physique se lit via XInput, comme notre manette virtuelle : il faut
+    // connaître l'indice de la virtuelle pour ne jamais relire notre propre sortie.
+    let mut virt = None;
+    for _ in 0..40 {
+        if let Ok(i) = pad.get_user_index() {
+            virt = Some(i);
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    if virt.is_none() && matches!(src, Source::XInput(_)) {
+        return Err("Impossible d'identifier la manette virtuelle parmi les manettes Xbox. Relance la correction.".into());
+    }
+    src.avoid_xinput(virt);
     raise_priority();
     // Le pilote peut refuser quelques reports juste après le branchement (ou de façon passagère) :
     // on saute ces reports, et on n'abandonne que si l'envoi échoue sans interruption pendant 1 s.
     let mut failing_since: Option<Instant> = None;
 
-    let mut buf = [0u8; 128];
     let (t0, mut total, mut st) = (Instant::now(), Duration::ZERO, Stats::default());
     while !stop.load(Ordering::Relaxed) {
-        let n = dev.read_timeout(&mut buf, 10)?; // rend la main dès qu'un report arrive
+        // Rend la main dès qu'un nouvel état arrive.
+        let Some(frame) = src.read(10)? else { continue };
         let tick = Instant::now();
-        let r = &buf[..n];
-        let (Some(raw), Some((buttons, lt, rt))) = (model.parse(r), model.buttons(r)) else { continue };
+        let (raw, buttons, lt, rt) = (frame.raw, frame.buttons, frame.lt, frame.rt);
 
         let t = (tick - t0).as_secs_f64();
         let mut s = [[0.0f32; 2]; 2];

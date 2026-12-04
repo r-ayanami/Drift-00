@@ -1,4 +1,4 @@
-use hidapi::{DeviceInfo, HidApi, HidDevice, HidResult};
+use hidapi::{HidDevice, HidResult};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Model {
@@ -7,6 +7,10 @@ pub enum Model {
     SwitchPro,
     JoyConL,
     JoyConR,
+    /// Manette XInput (Xbox et compatibles), lue via l'API XInput.
+    Xbox,
+    /// Toute autre manette HID, lue via son descripteur HID.
+    Generic,
 }
 
 impl Model {
@@ -35,6 +39,9 @@ impl Model {
     pub fn nominal(self) -> (f32, f32, bool) {
         match self {
             Model::Ds4 | Model::DualSense => (127.5, 127.5, true), // 8 bits
+            // Ramenées sur 16 bits par source.rs. XInput : Y vers le haut ; HID générique : Y vers le bas.
+            Model::Xbox => (32767.5, 32767.5, false),
+            Model::Generic => (32767.5, 32767.5, true),
             _ => (2048.0, 1500.0, false), // 12 bits ; course typique d'un stick Switch ≈ ±1500
         }
     }
@@ -53,6 +60,9 @@ impl Model {
 
     /// Passe la manette en mode report complet.
     pub fn init(self, dev: &HidDevice) -> HidResult<()> {
+        if matches!(self, Model::Xbox | Model::Generic) {
+            return Ok(());
+        }
         if !self.is_switch() {
             // Lire le feature report de calibration fait passer le BT en reports étendus (0x11 / 0x31),
             // sinon la DualSense BT envoie un 0x01 simplifié à la disposition différente. Sans effet en USB.
@@ -75,6 +85,9 @@ impl Model {
 
     /// Valeurs brutes [lx, ly, rx, ry] d'un input report, ou None si ce n'en est pas un.
     pub fn parse(self, r: &[u8]) -> Option<[u16; 4]> {
+        if matches!(self, Model::Xbox | Model::Generic) {
+            return None; // lus par source.rs
+        }
         if self.is_switch() {
             // 0x30 standard, 0x21 réponse de sous-commande, 0x31 NFC : sticks aux mêmes offsets.
             if !matches!(r.first()?, 0x30 | 0x21 | 0x31) {
@@ -108,6 +121,9 @@ impl Model {
     /// Boutons au format XInput, en positionnel (bas = A, droite = B, gauche = X, haut = Y),
     /// et gâchettes (lt, rt). Les gâchettes Switch sont tout-ou-rien.
     pub fn buttons(self, r: &[u8]) -> Option<(u16, u8, u8)> {
+        if matches!(self, Model::Xbox | Model::Generic) {
+            return None;
+        }
         use xbtn::*;
         let map = |byte: u8, bits: &[(u8, u16)]| {
             bits.iter().filter(|(m, _)| byte & m != 0).fold(0u16, |acc, (_, x)| acc | x)
@@ -163,13 +179,6 @@ pub mod xbtn {
     pub const B: u16 = 0x2000;
     pub const X: u16 = 0x4000;
     pub const Y: u16 = 0x8000;
-}
-
-/// Manettes supportées actuellement branchées.
-pub fn find(api: &HidApi) -> Vec<(Model, &DeviceInfo)> {
-    api.device_list()
-        .filter_map(|d| Model::from_ids(d.vendor_id(), d.product_id()).map(|m| (m, d)))
-        .collect()
 }
 
 #[cfg(test)]

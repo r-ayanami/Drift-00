@@ -141,6 +141,20 @@ kbd {
 .drivers-note { margin: 0; font-size: 13px; }
 .drivers-note.bad { color: var(--bad); }
 
+/* Correction permanente */
+.flash { background: var(--panel); border-radius: 6px; padding: 16px 22px; display: flex; flex-direction: column; gap: 8px; font-size: 14px; }
+.flash h3 { margin: 0; font-size: 15px; font-weight: 600; }
+.flash p { margin: 0; line-height: 1.5; }
+.flash-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 4px; }
+.action.secondary { background: none; color: var(--accent); }
+.link { background: none; border: none; color: var(--muted); font-size: 13px; cursor: pointer; text-decoration: underline; }
+.confirm { display: inline-flex; align-items: center; gap: 6px; }
+.sony-step { display: flex; flex-direction: column; gap: 4px; }
+.sony-step strong { font-size: 16px; color: var(--accent); }
+.flash-msg { font-size: 13px; }
+.flash-msg.ok { color: var(--ok); }
+.flash-msg.bad { color: var(--bad); }
+
 /* Liste des manettes */
 .pad-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 18px; }
 .pad-card {

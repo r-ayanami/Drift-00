@@ -3,7 +3,7 @@
 //! Usage (en administrateur, pour HidHide) : drift-live [index_manette] [deadzone_du_jeu 0..1]
 
 use drift_core::{
-    analysis, capture, device,
+    analysis, capture, source,
     filter::{Params, StickFilter},
 };
 use drift_rt::{hidhide, pipeline};
@@ -30,16 +30,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let api = hidapi::HidApi::new()?;
-    let found = device::find(&api);
-    for (i, (m, d)) in found.iter().enumerate() {
-        println!("[{i}] {m:?}  {}", d.product_string().unwrap_or("?"));
+    let found = source::list(&api);
+    for (i, e) in found.iter().enumerate() {
+        println!("[{i}] {:?}  {}", e.model, e.name);
     }
-    let (model, info) = *found.get(idx).ok_or("aucune manette supportée à cet index")?;
-    let dev = info.open_device(&api)?;
-    model.init(&dev)?;
-    let instance = hidhide::instance_path(&info.path().to_string_lossy());
+    let entry = found.get(idx).ok_or("aucune manette à cet index")?;
+    let model = entry.model;
+    let (hide, restart) = hidhide::targets(entry);
 
-    let (dev, samples) = capture::guided(dev, model, |m| println!("{m}"), |_| {})?;
+    let (mut src, samples) = capture::guided(entry.open(&api)?, |m| println!("{m}"), |_| {})?;
     let rate = capture::rate(&samples);
     let mut filters = [None, None];
     for s in 0..2 {
@@ -56,23 +55,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     // Vit jusqu'à la fin de main, y compris sur erreur ou panique : le Drop restaure HidHide.
-    let _hidden = match instance.as_deref().map(hidhide::Hidden::hide) {
-        Some(Ok(g)) => {
+    let _hidden = match hidhide::Hidden::hide(&hide, &restart) {
+        Ok((g, warning)) => {
             println!("Manette physique masquée par HidHide.");
+            if let Some(w) = warning {
+                eprintln!("⚠ {w}");
+            }
             Some(g)
         }
-        Some(Err(e)) => {
+        Err(e) => {
             eprintln!("⚠ HidHide indisponible ({e}) : le jeu verra les deux manettes. Installe HidHide et lance en administrateur.");
-            None
-        }
-        None => {
-            eprintln!("⚠ chemin HID inattendu ({:?}) : manette non masquée.", info.path());
             None
         }
     };
 
     println!("Manette Xbox 360 virtuelle active ({rate:.0} Hz). Ctrl+C pour arrêter.");
-    let st = pipeline::run(&dev, model, filters, &STOP, |_, _| {})?;
+    let st = pipeline::run(&mut src, filters, &STOP, |_, _| {})?;
     println!("{} reports, latence ajoutée : moyenne {:.1} µs, max {:.1} µs", st.reports, st.mean_us, st.max_us);
     Ok(())
 }

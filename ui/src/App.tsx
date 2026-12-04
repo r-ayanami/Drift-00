@@ -64,6 +64,8 @@ const MODEL_LABEL: Record<string, string> = {
   SwitchPro: "Pro Controller",
   JoyConL: "Joy-Con (gauche)",
   JoyConR: "Joy-Con (droit)",
+  Xbox: "Manette Xbox",
+  Generic: "Manette",
 };
 const STEPS = [
   { short: "Repos", title: "Ne touche à rien", text: "Pose la manette et lâche les sticks : mesure du centre et du bruit." },
@@ -91,6 +93,8 @@ const PAD_KEYS: Record<string, PadKeys> = {
   JoyConR: NINTENDO,
   // Joy-Con gauche seul : flèches droite / bas / haut aux places de A / B / X.
   JoyConL: { ok: 0x0008, back: 0x0002, alt: 0x0001, glyph: ["→", "↓", "↑"] },
+  Xbox: { ok: 0x1000, back: 0x2000, alt: 0x8000, glyph: ["A", "B", "Y"] },
+  Generic: { ok: 0x1000, back: 0x2000, alt: 0x8000, glyph: ["A", "B", "Y"] },
 };
 
 const pct = (v: number) => `${(v * 100).toFixed(1)} %`;
@@ -278,8 +282,8 @@ function PadList({ onPick, notice, panel }: { onPick: (i: number) => void; notic
         {pads?.map((p, i) => (
           <button key={p.index} className="pad-card" onClick={() => onPick(p.index)} autoFocus={i === 0}>
             <PadGlyph />
-            <strong>{MODEL_LABEL[p.model] ?? p.model}</strong>
-            <span>{p.name}</span>
+            <strong>{p.model === "Generic" ? p.name : (MODEL_LABEL[p.model] ?? p.model)}</strong>
+            <span>{p.model === "Generic" ? "Manette générique" : p.name}</span>
           </button>
         ))}
       </div>
@@ -512,7 +516,170 @@ function PadScreen(props: { pad: Selected; onBack: () => void; drivers: Drivers 
           </p>
         </section>
       )}
+      {!calib && !live && <FlashPanel hasCal={!!cal} onInvalidate={() => setCal(null)} />}
     </Screen>
+  );
+}
+
+type FlashInfo = { kind: "sony" | "switch" | "none"; reason: string | null; backup: string | null };
+
+/** Calibration interne DS4 / DualSense : chaque étape envoie ses commandes en sortant. */
+const SONY_STEPS: { title: string; text: string; button: string; run: string[] }[] = [
+  {
+    title: "Lâche les deux sticks",
+    text: "Pose la manette sur la table et ne touche plus aux sticks.",
+    button: "Commencer",
+    run: ["center_begin", "center_sample"],
+  },
+  ...[1, 2, 3].map((i) => ({
+    title: "Bouge les sticks, puis lâche-les",
+    text: `Fais tourner les deux sticks dans tous les sens, puis retire tes pouces. (${i}/3)`,
+    button: "Continuer",
+    run: i === 3 ? ["center_sample", "center_end", "range_begin"] : ["center_sample"],
+  })),
+  {
+    title: "Fais des cercles le long du bord",
+    text: "Plusieurs tours lents avec chaque stick, contre le bord mais sans forcer.",
+    button: "Terminé",
+    run: ["range_end"],
+  },
+  {
+    title: "Vérifie, puis enregistre",
+    text: "La nouvelle calibration est déjà active, mais seulement jusqu'à ce que tu débranches la manette. Vérifie les points des sticks au-dessus (au repos, ils doivent être au centre), puis enregistre-la.",
+    button: "Enregistrer dans la manette",
+    run: ["save"],
+  },
+];
+
+function FlashPanel({ hasCal, onInvalidate }: { hasCal: boolean; onInvalidate: () => void }) {
+  const [info, setInfo] = useState<FlashInfo | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [confirm, setConfirm] = useState<string | null>(null);
+  const [sony, setSony] = useState<number | null>(null);
+  const refresh = () => invoke<FlashInfo>("flash_info").then(setInfo, () => setInfo(null));
+  useEffect(() => void refresh(), []);
+  if (!info) return null;
+
+  const run = async (fn: () => Promise<unknown>, ok: string | ((r: unknown) => string)) => {
+    setBusy(true);
+    setMsg(null);
+    setConfirm(null);
+    try {
+      const r = await fn();
+      setMsg({ ok: true, text: typeof ok === "string" ? ok : ok(r) });
+      return true;
+    } catch (e) {
+      setMsg({ ok: false, text: String(e) });
+      return false;
+    } finally {
+      setBusy(false);
+      refresh();
+    }
+  };
+  /** Demande une seconde validation avant une écriture. */
+  const guarded = (key: string, label: string, action: () => void) =>
+    confirm === key ? (
+      <span className="confirm">
+        <button className="action" onClick={action} disabled={busy}>
+          Confirmer
+        </button>
+        <button className="link" onClick={() => setConfirm(null)}>
+          Annuler
+        </button>
+      </span>
+    ) : (
+      <button className="action secondary" onClick={() => setConfirm(key)} disabled={busy}>
+        {label}
+      </button>
+    );
+
+  const sonyNext = async () => {
+    if (sony === null) return;
+    const step = SONY_STEPS[sony];
+    const ok = await run(async () => {
+      for (const s of step.run) await invoke("flash_sony", { step: s });
+    }, sony === SONY_STEPS.length - 1 ? "Enregistrée dans la manette : elle reste calibrée sur console. Refais la calibration Drift-00 pour la correction sur PC." : "");
+    if (!ok) return setSony(null);
+    if (step.run.includes("center_end")) onInvalidate();
+    setMsg((m) => (m?.text ? m : null));
+    setSony(sony + 1 < SONY_STEPS.length ? sony + 1 : null);
+  };
+
+  return (
+    <section className="flash">
+      <h3>Correction permanente (console)</h3>
+      {info.kind === "none" && <p className="muted">{info.reason}</p>}
+
+      {info.kind === "sony" &&
+        (info.reason ? (
+          <p className="muted">{info.reason}</p>
+        ) : sony === null ? (
+          <>
+            <p>
+              Ta manette sait se recalibrer elle-même : Drift-00 pilote sa calibration interne (centre, puis course des sticks) et
+              l'enregistre dans sa mémoire. Elle reste corrigée sur console, sans PC.
+            </p>
+            <p className="muted small">
+              Une fois enregistrée, on ne peut pas revenir à la calibration d'origine, mais tu peux recalibrer à tout moment. Ne
+              débranche pas la manette pendant l'enregistrement. Les copies non officielles ne sont pas prises en charge.
+            </p>
+            <div className="flash-actions">
+              <button className="action" onClick={() => (setMsg(null), setSony(0))} disabled={busy}>
+                Calibrer la manette
+              </button>
+            </div>
+          </>
+        ) : (
+          <div className="sony-step">
+            <span className="muted small">
+              Étape {sony + 1} sur {SONY_STEPS.length}
+            </span>
+            <strong>{SONY_STEPS[sony].title}</strong>
+            <p>{SONY_STEPS[sony].text}</p>
+            <div className="flash-actions">
+              {sony === SONY_STEPS.length - 1 ? (
+                guarded("sony-save", SONY_STEPS[sony].button, sonyNext)
+              ) : (
+                <button className="action" onClick={sonyNext} disabled={busy}>
+                  {busy ? "…" : SONY_STEPS[sony].button}
+                </button>
+              )}
+              <button className="link" onClick={() => setSony(null)} disabled={busy}>
+                Abandonner
+              </button>
+            </div>
+          </div>
+        ))}
+
+      {info.kind === "switch" && (
+        <>
+          <p>
+            Écrit la calibration mesurée par Drift-00 dans la mémoire de la manette, à l'endroit qu'utilise la console. La
+            calibration d'usine n'est jamais modifiée, et l'état précédent est sauvegardé avant chaque écriture.
+          </p>
+          {!hasCal && <p className="muted small">Calibre d'abord la manette avec Drift-00 : c'est cette mesure qui sera écrite.</p>}
+          <div className="flash-actions">
+            {hasCal &&
+              guarded("write", "Écrire dans la manette", () =>
+                run(
+                  () => invoke<string>("flash_switch_write"),
+                  (f) => `Écrite et vérifiée. Sur la console, elle s'applique tout de suite. Sauvegarde : ${f}`,
+                ),
+              )}
+            {info.backup &&
+              guarded("restore", "Restaurer l'état précédent", () =>
+                run(() => invoke("flash_switch_restore", { kind: "backup" }), "Calibration précédente restaurée."),
+              )}
+            {guarded("factory", "Calibration d'usine", () =>
+              run(() => invoke("flash_switch_restore", { kind: "factory" }), "La manette utilise de nouveau sa calibration d'usine."),
+            )}
+          </div>
+        </>
+      )}
+
+      {msg && msg.text && <p className={`flash-msg ${msg.ok ? "ok" : "bad"}`}>{msg.text}</p>}
+    </section>
   );
 }
 

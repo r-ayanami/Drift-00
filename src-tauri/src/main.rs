@@ -6,7 +6,9 @@
 use drift_core::{
     analysis::{self, StickReport},
     capture::{self, Sample},
-    device::{self, Model},
+    device::Model,
+    flash::{self, SonyStep, SwitchCal},
+    source::{self, Entry, Source},
     filter::{Params, Reactivity, StickFilter},
 };
 use drift_rt::{hidhide, pipeline};
@@ -125,14 +127,14 @@ fn progress(rec: &mut Recorder, model: Model) -> Option<Progress> {
 
 struct Worker {
     stop: Arc<AtomicBool>,
-    handle: JoinHandle<(HidDevice, Option<pipeline::Stats>)>,
+    handle: JoinHandle<(Source, Option<pipeline::Stats>)>,
 }
 
 struct Pad {
     model: Model,
-    instance: Option<String>,
-    /// None pendant qu'un thread possède le device.
-    dev: Option<HidDevice>,
+    entry: Entry,
+    /// None pendant qu'un thread possède la manette.
+    src: Option<Source>,
     worker: Option<Worker>,
     reports: [Option<StickReport>; 2],
     rate: f32,
@@ -146,35 +148,33 @@ impl Pad {
     fn stop(&mut self) -> Option<pipeline::Stats> {
         let w = self.worker.take()?;
         w.stop.store(true, Ordering::Relaxed);
-        let (dev, stats) = w.handle.join().ok()?;
-        self.dev = Some(dev);
+        let (src, stats) = w.handle.join().ok()?;
+        self.src = Some(src);
         stats
     }
 
     fn start_preview(&mut self, app: &AppHandle, tele: &Shared, rec: &Rec) {
-        let Some(dev) = self.dev.take() else { return };
-        let (model, stop, tele, app, rec) = (self.model, Arc::new(AtomicBool::new(false)), tele.clone(), app.clone(), rec.clone());
+        let Some(mut src) = self.src.take() else { return };
+        let (stop, tele, app, rec) = (Arc::new(AtomicBool::new(false)), tele.clone(), app.clone(), rec.clone());
         let flag = stop.clone();
         let handle = thread::spawn(move || {
-            let mut buf = [0u8; 128];
             while !flag.load(Ordering::Relaxed) {
-                match dev.read_timeout(&mut buf, 10) {
-                    Ok(n) => {
-                        if let Some(raw) = model.parse(&buf[..n]) {
-                            publish(&tele, &raw, None, model.buttons(&buf[..n]).map_or(0, |b| b.0));
-                            let mut r = rec.lock().unwrap();
-                            if let (Some(k), Some(t0)) = (r.step, r.start) {
-                                r.phases[k].push(Sample { t: t0.elapsed().as_secs_f32(), raw });
-                            }
+                match src.read(10) {
+                    Ok(Some(f)) => {
+                        publish(&tele, &f.raw, None, f.buttons);
+                        let mut r = rec.lock().unwrap();
+                        if let (Some(k), Some(t0)) = (r.step, r.start) {
+                            r.phases[k].push(Sample { t: t0.elapsed().as_secs_f32(), raw: f.raw });
                         }
                     }
+                    Ok(None) => {}
                     Err(_) => {
                         let _ = app.emit("disconnected", ());
                         break;
                     }
                 }
             }
-            (dev, None)
+            (src, None)
         });
         self.worker = Some(Worker { stop, handle });
     }
@@ -202,14 +202,10 @@ struct PadInfo {
 fn list_pads(state: State<AppState>) -> Result<Vec<PadInfo>, String> {
     let mut api = state.api.lock().unwrap();
     api.refresh_devices().map_err(err)?;
-    Ok(device::find(&api)
-        .iter()
+    Ok(source::list(&api)
+        .into_iter()
         .enumerate()
-        .map(|(index, (m, d))| PadInfo {
-            index,
-            model: format!("{m:?}"),
-            name: d.product_string().unwrap_or("Manette").to_string(),
-        })
+        .map(|(index, e)| PadInfo { index, model: format!("{:?}", e.model), name: e.name })
         .collect())
 }
 
@@ -261,19 +257,19 @@ fn select_pad(index: usize, app: AppHandle, state: State<AppState>) -> Result<Se
     }
     *slot = None;
     let api = state.api.lock().unwrap();
-    let (model, info) = *device::find(&api).get(index).ok_or("manette introuvable, actualise la liste")?;
-    let dev = info.open_device(&api).map_err(err)?;
-    model.init(&dev).map_err(err)?;
+    let entry = source::list(&api).into_iter().nth(index).ok_or("manette introuvable, actualise la liste")?;
+    let model = entry.model;
+    let src = entry.open(&api).map_err(err)?;
     state.tele.lock().unwrap().model = Some(model);
     let mut pad = Pad {
         model,
-        instance: hidhide::instance_path(&info.path().to_string_lossy()),
-        dev: Some(dev),
+        profile_key: entry.profile_key(),
+        entry,
+        src: Some(src),
         worker: None,
         reports: [None, None],
         rate: 0.0,
         live: false,
-        profile_key: format!("{model:?}-{}", info.serial_number().unwrap_or("")),
     };
     // Calibration enregistrée : illisible ou incomplète = ignorée (il suffira de recalibrer).
     let saved = profile_path(&app, &pad.profile_key)
@@ -426,33 +422,207 @@ fn start_live(game_deadzone: f32, reactivity: String, app: AppHandle, state: Sta
         }
     }
     pad.stop();
-    let dev = pad.dev.take().ok_or("manette occupée")?;
-    let (instance, stop, tele, app2) = (pad.instance.clone(), Arc::new(AtomicBool::new(false)), state.tele.clone(), app.clone());
+    let mut src = pad.src.take().ok_or("manette occupée")?;
+    let (hide, restart) = hidhide::targets(&pad.entry);
+    let (stop, tele, app2) = (Arc::new(AtomicBool::new(false)), state.tele.clone(), app.clone());
     let flag = stop.clone();
     let handle = thread::spawn(move || {
         // Le garde vit jusqu'à la fin du thread : Drop restaure HidHide, même sur erreur.
-        let _hidden = match instance.as_deref().map(hidhide::Hidden::hide) {
-            Some(Ok(g)) => Some(g),
-            Some(Err(e)) => {
-                let _ = app2.emit(
-                    "warning",
-                    format!("HidHide indisponible ({e}) : le jeu verra les deux manettes. Lance l'application en administrateur."),
-                );
-                None
+        let _hidden = if hide.is_empty() {
+            let _ = app2.emit("warning", "Manette introuvable pour le masquage : le jeu risque de voir les deux manettes.");
+            None
+        } else {
+            match hidhide::Hidden::hide(&hide, &restart) {
+                Ok((g, warning)) => {
+                    if let Some(w) = warning {
+                        let _ = app2.emit("warning", w);
+                    }
+                    Some(g)
+                }
+                Err(e) => {
+                    let _ = app2.emit(
+                        "warning",
+                        format!("HidHide indisponible ({e}) : le jeu verra les deux manettes. Lance l'application en administrateur."),
+                    );
+                    None
+                }
             }
-            None => None,
         };
-        match pipeline::run(&dev, model, filters, &flag, |raw, out| publish(&tele, raw, Some(*out), 0)) {
-            Ok(st) => (dev, Some(st)),
+        match pipeline::run(&mut src, filters, &flag, |raw, out| publish(&tele, raw, Some(*out), 0)) {
+            Ok(st) => (src, Some(st)),
             Err(e) => {
                 let _ = app2.emit("live-error", e.to_string());
-                (dev, None)
+                (src, None)
             }
         }
     });
     pad.worker = Some(Worker { stop, handle });
     pad.live = true;
     Ok(())
+}
+
+// ───────────────────── Écriture de la calibration dans la manette ─────────────────────
+
+#[derive(Serialize)]
+struct FlashInfo {
+    /// "sony" (calibration interne), "switch" (mémoire SPI) ou "none".
+    kind: &'static str,
+    /// Pourquoi l'écriture n'est pas possible, ou pas dans l'état actuel.
+    reason: Option<String>,
+    /// Switch : sauvegarde faite avant la dernière écriture (restaurable).
+    backup: Option<String>,
+}
+
+fn safe_name(key: &str) -> String {
+    key.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).collect()
+}
+
+fn backups_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+    Ok(app.path().app_data_dir().map_err(err)?.join("backups"))
+}
+
+const BEFORE_WRITE: &str = "-avant-ecriture.bin";
+
+/// Sauvegarde faite juste avant la dernière écriture de cette manette.
+fn latest_backup(app: &AppHandle, key: &str) -> Option<std::path::PathBuf> {
+    let prefix = format!("{}-", safe_name(key));
+    std::fs::read_dir(backups_dir(app).ok()?)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(&prefix) && n.ends_with(BEFORE_WRITE)))
+        .max()
+}
+
+/// Copie horodatée de la mémoire de calibration. Aucune écriture si elle échoue.
+fn save_backup(app: &AppHandle, key: &str, data: &[u8], suffix: &str) -> Result<std::path::PathBuf, String> {
+    let dir = backups_dir(app)?;
+    std::fs::create_dir_all(&dir).map_err(err)?;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let path = dir.join(format!("{}-{now}{suffix}", safe_name(key)));
+    std::fs::write(&path, data).map_err(|e| format!("sauvegarde impossible ({e}) : rien n'a été écrit dans la manette"))?;
+    Ok(path)
+}
+
+fn sony_blocker(pad: &Pad) -> Option<&'static str> {
+    if pad.entry.is_dualsense_edge() {
+        Some("La DualSense Edge gère sa calibration par profils : non prise en charge.")
+    } else if !pad.entry.is_usb() {
+        Some("Branche la manette avec un câble USB pour écrire dans sa mémoire.")
+    } else {
+        None
+    }
+}
+
+#[tauri::command]
+fn flash_info(app: AppHandle, state: State<AppState>) -> Result<FlashInfo, String> {
+    let slot = state.pad.lock().unwrap();
+    let pad = slot.as_ref().ok_or("aucune manette sélectionnée")?;
+    let (kind, reason) = match pad.model {
+        Model::Ds4 | Model::DualSense => ("sony", sony_blocker(pad).map(String::from)),
+        Model::SwitchPro | Model::JoyConL | Model::JoyConR => ("switch", None),
+        Model::Xbox | Model::Generic => (
+            "none",
+            Some("Cette manette n'a pas de calibration modifiable : la correction fonctionne seulement sur PC, avec Drift-00.".into()),
+        ),
+    };
+    let backup = latest_backup(&app, &pad.profile_key).and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()));
+    Ok(FlashInfo { kind, reason, backup })
+}
+
+/// Arrête l'aperçu, prête la manette à `f`, puis relance l'aperçu, même en cas d'erreur.
+fn with_hid<T>(app: &AppHandle, f: impl FnOnce(&HidDevice, &mut Pad) -> Result<T, String>) -> Result<T, String> {
+    let state = app.state::<AppState>();
+    let mut slot = state.pad.lock().unwrap();
+    let pad = slot.as_mut().ok_or("aucune manette sélectionnée")?;
+    if pad.live {
+        return Err("arrête la correction avant d'écrire dans la manette".into());
+    }
+    if state.rec.lock().unwrap().step.is_some() {
+        return Err("termine la calibration d'abord".into());
+    }
+    pad.stop();
+    let src = pad.src.take().ok_or("manette occupée")?;
+    let r = match src.hid() {
+        Some(dev) => f(dev, pad),
+        None => Err("écriture non prise en charge pour cette manette".into()),
+    };
+    pad.src = Some(src);
+    pad.start_preview(app, &state.tele, &state.rec);
+    r
+}
+
+/// Une étape de la calibration interne DS4 / DualSense, ou l'enregistrement final ("save").
+#[tauri::command]
+async fn flash_sony(step: String, app: AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        with_hid(&app, |dev, pad| {
+            if let Some(why) = sony_blocker(pad) {
+                return Err(why.into());
+            }
+            let step = match step.as_str() {
+                "save" => return flash::sony_save(dev, pad.model).map_err(err),
+                "center_begin" => SonyStep::CenterBegin,
+                "center_sample" => SonyStep::CenterSample,
+                "center_end" => SonyStep::CenterEnd,
+                "range_begin" => SonyStep::RangeBegin,
+                "range_end" => SonyStep::RangeEnd,
+                _ => return Err("étape inconnue".into()),
+            };
+            flash::sony_step(dev, pad.model, step).map_err(err)?;
+            if matches!(step, SonyStep::CenterEnd | SonyStep::RangeEnd) {
+                // La manette envoie désormais des valeurs recalibrées : l'ancienne calibration PC ne vaut plus.
+                pad.reports = [None, None];
+                if let Ok(p) = profile_path(&app, &pad.profile_key) {
+                    let _ = std::fs::remove_file(p);
+                }
+            }
+            Ok(())
+        })
+    })
+    .await
+    .map_err(err)?
+}
+
+/// Écrit la calibration Drift-00 dans la mémoire d'une manette Switch. Renvoie le nom de la sauvegarde.
+#[tauri::command]
+async fn flash_switch_write(app: AppHandle) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        with_hid(&app, |dev, pad| {
+            let cals = [0, 1].map(|s| pad.reports[s].as_ref().map(|r| SwitchCal::from_report(r, pad.model)));
+            if (0..2).any(|s| pad.model.sticks()[s] && cals[s].is_none()) {
+                return Err("calibre d'abord la manette dans Drift-00".into());
+            }
+            let backup = flash::switch_backup(dev).map_err(err)?;
+            let path = save_backup(&app, &pad.profile_key, &backup, BEFORE_WRITE)?;
+            flash::switch_write(dev, cals).map_err(err)?;
+            Ok(path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())
+        })
+    })
+    .await
+    .map_err(err)?
+}
+
+/// "backup" : remet la mémoire telle qu'avant la dernière écriture. "factory" : calibration d'usine.
+#[tauri::command]
+async fn flash_switch_restore(kind: String, app: AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        with_hid(&app, |dev, pad| {
+            let current = flash::switch_backup(dev).map_err(err)?;
+            save_backup(&app, &pad.profile_key, &current, "-avant-restauration.bin")?;
+            match kind.as_str() {
+                "backup" => {
+                    let p = latest_backup(&app, &pad.profile_key).ok_or("aucune sauvegarde pour cette manette")?;
+                    let data = std::fs::read(p).map_err(err)?;
+                    flash::switch_restore(dev, &data, pad.model).map_err(err)
+                }
+                "factory" => flash::switch_factory(dev, pad.model).map_err(err),
+                _ => Err("restauration inconnue".into()),
+            }
+        })
+    })
+    .await
+    .map_err(err)?
 }
 
 #[derive(Serialize)]
@@ -591,7 +761,7 @@ fn main() {
             });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![list_pads, select_pad, calib_begin, calib_progress, calib_next, calib_cancel, start_live, stop_live, driver_status, install_driver, relaunch_admin])
+        .invoke_handler(tauri::generate_handler![list_pads, select_pad, calib_begin, calib_progress, calib_next, calib_cancel, start_live, stop_live, driver_status, install_driver, relaunch_admin, flash_info, flash_sony, flash_switch_write, flash_switch_restore])
         .build(tauri::generate_context!())
         .expect("démarrage Tauri")
         .run(|app, ev| {

@@ -10,7 +10,22 @@ Application Windows qui **mesure et corrige le drift des sticks** de manette : c
   - Lissage du micro-jitter réglable : Douce, Normale (~2 ms de retard), Vive (~1 ms).
 - **Calibration enregistrée par manette** : rechargée automatiquement au lancement suivant.
 
-Manettes prises en charge : DualShock 4, DualSense, Pro Controller Switch, Joy-Con (USB ou Bluetooth).
+- **Correction permanente dans la manette** (pour jouer sur console, sans PC) :
+  - DualShock 4 et DualSense (USB) : Drift-00 pilote la calibration interne de la manette (centre, puis course) et l'enregistre dans sa mémoire.
+  - Pro Controller et Joy-Con : la calibration mesurée par Drift-00 est écrite dans la zone « calibration utilisateur », celle qu'utilise la console. La calibration d'usine n'est jamais modifiée, la mémoire est sauvegardée avant chaque écriture, et on peut restaurer l'état précédent ou revenir à l'usine.
+
+## Manettes prises en charge
+
+| Manette | Correction sur PC | Correction permanente |
+|---|---|---|
+| DualShock 4, DualSense | oui (USB, Bluetooth) | oui (USB) |
+| Pro Controller, Joy-Con | oui | oui |
+| Xbox et compatibles XInput | oui | non (pas de calibration modifiable) |
+| Autres manettes HID (8BitDo, Logitech, PowerA…) | oui | non |
+
+Manettes Xbox : pour qu'elles soient masquées aux jeux, Drift-00 les redémarre au lancement de la correction (droits administrateur) ; sinon, débranche-la et rebranche-la. Manettes génériques : la disposition des boutons suit la convention la plus courante et peut différer selon le modèle.
+
+Merci à [dualshock-tools](https://github.com/dualshock-tools/dualshock-tools.github.io) (MIT) pour le protocole de calibration Sony et à [dekuNukem](https://github.com/dekuNukem/Nintendo_Switch_Reverse_Engineering) pour la documentation de la mémoire Switch.
 
 ## Installation
 
