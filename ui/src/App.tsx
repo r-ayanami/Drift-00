@@ -181,10 +181,40 @@ export default function App() {
     }
   };
 
-  return pad ? (
-    <PadScreen pad={pad} onBack={() => setPad(null)} drivers={drivers} panel={panel} />
-  ) : (
-    <PadList onPick={pick} notice={notice} panel={panel} />
+  return (
+    <>
+      <Backdrop />
+      {pad ? (
+        <PadScreen pad={pad} onBack={() => setPad(null)} drivers={drivers} panel={panel} />
+      ) : (
+        <PadList onPick={pick} notice={notice} panel={panel} />
+      )}
+    </>
+  );
+}
+
+/** Fond monochrome : formes lumineuses floues (sombre) ou trame de points (clair), plus un grain de film. */
+function Backdrop() {
+  return (
+    <div className="backdrop" aria-hidden>
+      <div className="halftone" />
+      <svg className="liquid" viewBox="0 0 1200 800" preserveAspectRatio="xMidYMid slice">
+        <defs>
+          <filter id="soft" x="-50%" y="-50%" width="200%" height="200%">
+            <feGaussianBlur stdDeviation="42" />
+          </filter>
+          <filter id="softer" x="-50%" y="-50%" width="200%" height="200%">
+            <feGaussianBlur stdDeviation="14" />
+          </filter>
+        </defs>
+        <g fill="none" strokeLinecap="round">
+          <path filter="url(#soft)" className="l1" strokeWidth="170" d="M720 -80 C 640 140, 980 230, 1260 110" />
+          <path filter="url(#soft)" className="l2" strokeWidth="120" d="M500 880 C 560 600, 760 560, 820 360 C 870 190, 1030 270, 1280 320" />
+          <path filter="url(#softer)" className="l3" strokeWidth="40" d="M790 700 C 850 620, 960 610, 1020 650" />
+        </g>
+      </svg>
+      <div className="grain" />
+    </div>
   );
 }
 
@@ -457,7 +487,7 @@ function PadScreen(props: { pad: Selected; onBack: () => void; drivers: Drivers 
     <Screen
       title="Calibration des sticks"
       subtitle={MODEL_LABEL[pad.model] ?? pad.model}
-      status={<span className={`status ${live ? "on" : ""}`}>{live ? "Correction active" : calib ? `Étape ${calib.step + 1} sur 3` : "Aperçu"}</span>}
+      status={live || calib ? <span className={`status ${live ? "on" : ""}`}>{live ? "Correction active" : `Étape ${calib!.step + 1} sur 3`}</span> : undefined}
       notice={notice}
       hints={
         calib
@@ -487,16 +517,26 @@ function PadScreen(props: { pad: Selected; onBack: () => void; drivers: Drivers 
             <>
               <h2>Correction active</h2>
               <p>Lance ton jeu. Point gris : stick réel · point bleu : ce que reçoit le jeu.</p>
+              <div className="cta">
+                <button className="action secondary" onClick={toggleLive}>Arrêter la correction</button>
+              </div>
             </>
           ) : cal ? (
             <>
               <h2>{cal.saved_at && cal === pad.saved ? `Calibration du ${savedDate(cal.saved_at)}` : "Mesure terminée"}</h2>
               <p>Active la correction pour jouer, ou recalibre si un relevé te paraît faux.</p>
+              <div className="cta">
+                <button className="action" onClick={toggleLive} disabled={!canLive}>Activer la correction</button>
+                <button className="action secondary" onClick={startCalib}>Recalibrer</button>
+              </div>
             </>
           ) : (
             <>
               <h2>Calibre ta manette</h2>
               <p>Trois étapes guidées, environ 30 secondes.</p>
+              <div className="cta">
+                <button className="action" onClick={startCalib}>Commencer la calibration</button>
+              </div>
             </>
           )}
         </section>
@@ -552,7 +592,7 @@ function PadScreen(props: { pad: Selected; onBack: () => void; drivers: Drivers 
               ? `Dernière session : ${stats.reports} reports, ${stats.mean_us.toFixed(1)} µs ajoutées en moyenne`
               : cal
                 ? `${cal.rate.toFixed(0)} reports par seconde`
-                : "Disponible après la calibration."}
+                : "La correction s'active après la calibration."}
             {cal && drivers && !drivers.vigem && " · Installe la manette virtuelle pour activer la correction."}
           </p>
         </section>
@@ -650,7 +690,10 @@ function FlashPanel({ hasCal, onInvalidate }: { hasCal: boolean; onInvalidate: (
 
   return (
     <section className="panel flash">
-      <h3>Correction permanente (console)</h3>
+      <div>
+        <h3>Enregistrer dans la manette</h3>
+        <p className="muted small">Pour jouer corrigé sur console, sans PC.</p>
+      </div>
       {info.kind === "none" && <p className="muted">{info.reason}</p>}
 
       {info.kind === "sony" &&
@@ -658,14 +701,14 @@ function FlashPanel({ hasCal, onInvalidate }: { hasCal: boolean; onInvalidate: (
           <p className="muted">{info.reason}</p>
         ) : sony === null ? (
           <>
-            <p>Recalibre la manette elle-même et enregistre le résultat dedans : elle reste corrigée sur console.</p>
+            <p>La manette se recalibre elle-même, guidée par Drift-00, puis garde le résultat en mémoire.</p>
             <p className="muted small">
               Pas de retour à la calibration d'origine, mais tu peux recalibrer quand tu veux. Garde le câble branché. Copies non
               officielles non prises en charge.
             </p>
             <div className="flash-actions">
-              <button className="action" onClick={() => (setMsg(null), setSony(0))} disabled={busy}>
-                Calibrer la manette
+              <button className="action secondary" onClick={() => (setMsg(null), setSony(0))} disabled={busy}>
+                Lancer la calibration interne
               </button>
             </div>
           </>
@@ -815,7 +858,7 @@ function StickCard(props: {
           ) : ring ? (
             <p className="muted">{Math.round((ring.filter(Boolean).length / 36) * 100)} % du tour</p>
           ) : (
-            <p className="muted">{measuring ? "Mesure en cours…" : "Pas encore mesuré"}</p>
+            <p className="muted">{measuring ? "Mesure en cours…" : "Bouge le stick : le point suit sa position."}</p>
           )}
         </div>
       </div>
