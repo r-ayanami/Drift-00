@@ -5,14 +5,15 @@
   color-scheme: light;
   --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
 
-  --bg: #ecebe8;
-  --liquid: #000;
-  --liquid-1: 0.07;
-  --liquid-2: 0.05;
-  --liquid-3: 0.1;
-  --halftone: 0.4;
+  /* Gris doux, bandes de lumière blanches floues, grain marqué. */
+  --bg: #c4c4c4;
+  --liquid: #fff;
+  --liquid-1: 0.95;
+  --liquid-2: 0.8;
+  --liquid-3: 0;
+  --halftone: 0;
   --dot: #000;
-  --grain: 0.16;
+  --grain: 0.32;
 
   --glass: rgba(255, 255, 255, 0.52);
   --glass-strong: rgba(255, 255, 255, 0.8);
