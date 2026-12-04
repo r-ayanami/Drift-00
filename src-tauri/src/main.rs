@@ -445,9 +445,23 @@ async fn install_driver(name: String, app: AppHandle) -> Result<bool, String> {
     if !path.is_file() {
         return Err(format!("installeur introuvable : {}", path.display()));
     }
+    let display_name = if name == "vigem" { "ViGEm Bus Driver" } else { "HidHide" };
+    let quote = |p: &std::path::Path| p.display().to_string().replace('\'', "''");
+    // Script lancé en administrateur (une seule demande UAC). On n'arrive ici que si le pilote manque :
+    // une inscription Windows Installer orpheline ferait sinon une simple « reconfiguration » sans rien installer.
+    let elevated = format!(
+        "Get-ChildItem HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall, HKLM:\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall |\n\
+         Get-ItemProperty | Where-Object {{ $_.DisplayName -eq '{display_name}' }} |\n\
+         ForEach-Object {{ Start-Process msiexec.exe -ArgumentList '/x', $_.PSChildName, '/qn', '/norestart' -Wait }}\n\
+         $p = Start-Process -FilePath '{}' -ArgumentList '/exenoui','/qn','/norestart' -Wait -PassThru\n\
+         exit $p.ExitCode\n",
+        quote(&path)
+    );
+    let ps1 = std::env::temp_dir().join("drift00-install-driver.ps1");
+    std::fs::write(&ps1, format!("\u{feff}{elevated}")).map_err(err)?;
     let script = format!(
-        "$p = Start-Process -FilePath '{}' -ArgumentList '/exenoui','/qn','/norestart' -Verb RunAs -Wait -PassThru; exit $p.ExitCode",
-        path.display().to_string().replace('\'', "''")
+        "$p = Start-Process powershell.exe -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','\"{}\"' -Verb RunAs -Wait -PassThru; exit $p.ExitCode",
+        quote(&ps1)
     );
     let status = tauri::async_runtime::spawn_blocking(move || {
         std::process::Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command", &script]).status()

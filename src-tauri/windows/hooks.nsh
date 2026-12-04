@@ -16,13 +16,26 @@ Var DrvHidHideFound
   ReadRegStr $DrvHidHideFound HKLM "SYSTEM\CurrentControlSet\Services\HidHide" "ImagePath"
 !macroend
 
+; Une inscription Windows Installer peut survivre au pilote (mise à jour, nettoyage de pilotes) :
+; l'installeur officiel ne fait alors qu'une « reconfiguration » sans rien installer.
+; Ces fonctions ne sont appelées que si le service du pilote manque : on retire d'abord l'inscription orpheline.
+!macro DRIFT_REMOVE_STALE NAME
+  StrCpy $R9 "$WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe"
+  ${If} ${FileExists} "$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe"
+    StrCpy $R9 "$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe" ; installeur 32 bits : vue 64 bits du registre
+  ${EndIf}
+  ExecWait `"$R9" -NoProfile -ExecutionPolicy Bypass -Command "Get-ChildItem HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall, HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall | Get-ItemProperty | Where-Object { $$_.DisplayName -eq '${NAME}' } | ForEach-Object { Start-Process msiexec.exe -ArgumentList '/x', $$_.PSChildName, '/qn', '/norestart' -Wait }"`
+!macroend
+
 Function DriftInstallVigem
   DetailPrint "Installation du pilote ViGEmBus..."
+  !insertmacro DRIFT_REMOVE_STALE "ViGEm Bus Driver"
   ExecWait '"$INSTDIR\drivers\ViGEmBus_setup.exe" /exenoui /qn /norestart'
 FunctionEnd
 
 Function DriftInstallHidHide
   DetailPrint "Installation de HidHide..."
+  !insertmacro DRIFT_REMOVE_STALE "HidHide"
   ExecWait '"$INSTDIR\drivers\HidHide_setup.exe" /exenoui /qn /norestart'
   SetRebootFlag true ; HidHide n'est actif qu'après redémarrage
 FunctionEnd
