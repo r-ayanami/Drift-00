@@ -7,11 +7,11 @@ use drift_core::{
     analysis::{self, StickReport},
     capture::{self, Sample},
     device::{self, Model},
-    filter::{Params, StickFilter},
+    filter::{Params, Reactivity, StickFilter},
 };
 use drift_rt::{hidhide, pipeline};
 use hidapi::{HidApi, HidDevice};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -137,6 +137,8 @@ struct Pad {
     reports: [Option<StickReport>; 2],
     rate: f32,
     live: bool,
+    /// Identifie la manette pour retrouver sa calibration (modèle + numéro de série).
+    profile_key: String,
 }
 
 impl Pad {
@@ -215,6 +217,40 @@ fn list_pads(state: State<AppState>) -> Result<Vec<PadInfo>, String> {
 struct Selected {
     model: String,
     sticks: [bool; 2],
+    /// Calibration enregistrée pour cette manette, rechargée à l'ouverture.
+    saved: Option<Calibration>,
+}
+
+/// Échantillons bruts des 3 étapes : on les réanalyse au chargement, ce qui profite des
+/// améliorations futures de l'analyse sans recalibrer.
+#[derive(Serialize, Deserialize)]
+struct SavedProfile {
+    saved_at: u64,
+    rate: f32,
+    rest: Vec<Sample>,
+    flick: Vec<Sample>,
+    rotate: Vec<Sample>,
+}
+
+fn profile_path(app: &AppHandle, key: &str) -> Result<std::path::PathBuf, String> {
+    let safe: String = key.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).collect();
+    Ok(app.path().app_data_dir().map_err(err)?.join("profiles").join(format!("{safe}.json")))
+}
+
+/// Analyse les 3 étapes et installe le résultat sur la manette.
+fn apply_calibration(pad: &mut Pad, rest: &[Sample], flick: &[Sample], rotate: &[Sample], rate: f32, saved_at: Option<u64>) -> Calibration {
+    pad.rate = rate;
+    let mut errors = [None, None];
+    for s in 0..2 {
+        pad.reports[s] = None;
+        if pad.model.sticks()[s] {
+            match analysis::analyze_phases(rest, flick, rotate, pad.model, s) {
+                Ok(r) => pad.reports[s] = Some(r),
+                Err(e) => errors[s] = Some(e),
+            }
+        }
+    }
+    Calibration { rate, sticks: [0, 1].map(|s| pad.reports[s].as_ref().map(StickSummary::from)), errors, saved_at }
 }
 
 #[tauri::command]
@@ -237,11 +273,22 @@ fn select_pad(index: usize, app: AppHandle, state: State<AppState>) -> Result<Se
         reports: [None, None],
         rate: 0.0,
         live: false,
+        profile_key: format!("{model:?}-{}", info.serial_number().unwrap_or("")),
     };
+    // Calibration enregistrée : illisible ou incomplète = ignorée (il suffira de recalibrer).
+    let saved = profile_path(&app, &pad.profile_key)
+        .ok()
+        .and_then(|p| std::fs::read(p).ok())
+        .and_then(|b| serde_json::from_slice::<SavedProfile>(&b).ok())
+        .map(|s| apply_calibration(&mut pad, &s.rest, &s.flick, &s.rotate, s.rate, Some(s.saved_at)))
+        .filter(|c| c.errors.iter().all(Option::is_none));
+    if saved.is_none() {
+        pad.reports = [None, None];
+    }
     state.rec.lock().unwrap().step = None;
     pad.start_preview(&app, &state.tele, &state.rec);
     *slot = Some(pad);
-    Ok(Selected { model: format!("{model:?}"), sticks: model.sticks() })
+    Ok(Selected { model: format!("{model:?}"), sticks: model.sticks(), saved })
 }
 
 /// Résumé d'un stick pour l'UI. Unités : fraction de la course (1 = butée nominale).
@@ -285,6 +332,8 @@ struct Calibration {
     rate: f32,
     sticks: [Option<StickSummary>; 2],
     errors: [Option<String>; 2],
+    /// Date d'enregistrement (secondes Unix), None si pas enregistrée.
+    saved_at: Option<u64>,
 }
 
 #[tauri::command]
@@ -311,7 +360,7 @@ fn calib_cancel(state: State<AppState>) {
 
 /// Valide l'étape en cours. Après la dernière, analyse et renvoie le résultat.
 #[tauri::command]
-fn calib_next(state: State<AppState>) -> Result<Option<Calibration>, String> {
+fn calib_next(app: AppHandle, state: State<AppState>) -> Result<Option<Calibration>, String> {
     let mut slot = state.pad.lock().unwrap();
     let pad = slot.as_mut().ok_or("aucune manette sélectionnée")?;
     let mut rec = state.rec.lock().unwrap();
@@ -325,29 +374,41 @@ fn calib_next(state: State<AppState>) -> Result<Option<Calibration>, String> {
     }
     rec.step = None;
     let rest = rec.rest();
-    pad.rate = capture::rate(&rest);
-    let mut errors = [None, None];
-    for s in 0..2 {
-        pad.reports[s] = None;
-        if pad.model.sticks()[s] {
-            match analysis::analyze_phases(&rest, &rec.phases[1], &rec.phases[2], pad.model, s) {
-                Ok(r) => pad.reports[s] = Some(r),
-                Err(e) => errors[s] = Some(e),
+    let rate = capture::rate(&rest);
+    let mut cal = apply_calibration(pad, &rest, &rec.phases[1], &rec.phases[2], rate, None);
+    if cal.errors.iter().all(Option::is_none) {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let profile = SavedProfile {
+            saved_at: now,
+            rate,
+            rest,
+            flick: rec.phases[1].clone(),
+            rotate: rec.phases[2].clone(),
+        };
+        let saved = profile_path(&app, &pad.profile_key).and_then(|p| {
+            std::fs::create_dir_all(p.parent().unwrap()).map_err(err)?;
+            std::fs::write(&p, serde_json::to_vec(&profile).map_err(err)?).map_err(err)
+        });
+        match saved {
+            Ok(()) => cal.saved_at = Some(now),
+            Err(e) => {
+                let _ = app.emit("warning", format!("Calibration non enregistrée ({e}) : il faudra recalibrer au prochain lancement."));
             }
         }
     }
-    Ok(Some(Calibration {
-        rate: pad.rate,
-        sticks: [0, 1].map(|s| pad.reports[s].as_ref().map(StickSummary::from)),
-        errors,
-    }))
+    Ok(Some(cal))
 }
 
 #[tauri::command]
-fn start_live(game_deadzone: f32, app: AppHandle, state: State<AppState>) -> Result<(), String> {
+fn start_live(game_deadzone: f32, reactivity: String, app: AppHandle, state: State<AppState>) -> Result<(), String> {
     if !(0.0..0.5).contains(&game_deadzone) {
         return Err("deadzone du jeu hors bornes".into());
     }
+    let reactivity = match reactivity.as_str() {
+        "smooth" => Reactivity::Smooth,
+        "fast" => Reactivity::Fast,
+        _ => Reactivity::Normal,
+    };
     let mut slot = state.pad.lock().unwrap();
     let pad = slot.as_mut().ok_or("aucune manette sélectionnée")?;
     if state.rec.lock().unwrap().step.is_some() {
@@ -360,6 +421,7 @@ fn start_live(game_deadzone: f32, app: AppHandle, state: State<AppState>) -> Res
             let r = pad.reports[s].as_ref().ok_or("calibre la manette d'abord")?;
             let mut p = Params::from_profile(r, model, pad.rate);
             p.game_deadzone = game_deadzone;
+            p.set_reactivity(reactivity);
             filters[s] = Some(StickFilter::new(model, s, r, p));
         }
     }

@@ -4,7 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 
 type Vec2 = [number, number];
 type PadInfo = { index: number; model: string; name: string };
-type Selected = { model: string; sticks: [boolean, boolean] };
+type Selected = { model: string; sticks: [boolean, boolean]; saved: Calibration | null };
 type Summary = {
   center: Vec2;
   noise: number;
@@ -18,7 +18,32 @@ type Summary = {
   deadzone: number;
   deadzone_compensated: number;
 };
-type Calibration = { rate: number; sticks: (Summary | null)[]; errors: (string | null)[] };
+type Calibration = { rate: number; sticks: (Summary | null)[]; errors: (string | null)[]; saved_at: number | null };
+type Reactivity = "smooth" | "normal" | "fast";
+const REACTIVITY: { value: Reactivity; label: string; hint: string }[] = [
+  { value: "smooth", label: "Douce", hint: "Lissage maximal, ~5 ms de retard" },
+  { value: "normal", label: "Normale", hint: "Recommandé, ~2 ms de retard" },
+  { value: "fast", label: "Vive", hint: "Jeu compétitif, ~1 ms de retard" },
+];
+
+/** Réglage mémorisé entre deux lancements. */
+function useStored<T>(key: string, initial: T): [T, (v: T) => void] {
+  const [v, setV] = useState<T>(() => {
+    try {
+      const s = localStorage.getItem(key);
+      return s === null ? initial : (JSON.parse(s) as T);
+    } catch {
+      return initial;
+    }
+  });
+  return [v, (nv: T) => {
+    setV(nv);
+    localStorage.setItem(key, JSON.stringify(nv));
+  }];
+}
+
+const savedDate = (secs: number) =>
+  new Date(secs * 1000).toLocaleDateString("fr-FR", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" });
 type Tele = { raw: Vec2[]; out: Vec2[] | null; buttons: number };
 type Progress = {
   step: number;
@@ -271,11 +296,12 @@ function PadGlyph() {
 function PadScreen(props: { pad: Selected; onBack: () => void; drivers: Drivers | null; panel: ReactNode }) {
   const { pad, onBack, drivers, panel } = props;
   const [tele, setTele] = useState<Tele | null>(null);
-  const [cal, setCal] = useState<Calibration | null>(null);
+  const [cal, setCal] = useState<Calibration | null>(pad.saved);
   const [calib, setCalib] = useState<Progress | null>(null);
   const [restartedAt, setRestartedAt] = useState(0);
   const [live, setLive] = useState(false);
-  const [gameDz, setGameDz] = useState(0);
+  const [gameDz, setGameDz] = useStored("gameDeadzone", 0);
+  const [reactivity, setReactivity] = useStored<Reactivity>("reactivity", "normal");
   const [stats, setStats] = useState<LiveStats | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const active = useRef(false);
@@ -355,7 +381,7 @@ function PadScreen(props: { pad: Selected; onBack: () => void; drivers: Drivers 
         setStats(await invoke<LiveStats | null>("stop_live"));
         setLive(false);
       } else if (canLive) {
-        await invoke("start_live", { gameDeadzone: gameDz });
+        await invoke("start_live", { gameDeadzone: gameDz, reactivity });
         setLive(true);
         setStats(null);
         setNotice(null);
@@ -417,8 +443,11 @@ function PadScreen(props: { pad: Selected; onBack: () => void; drivers: Drivers 
             </>
           ) : cal ? (
             <>
-              <h2>Mesure terminée</h2>
-              <p>Active la correction pour jouer avec le signal corrigé, ou recalibre si un relevé paraît incomplet.</p>
+              <h2>{cal.saved_at && cal === pad.saved ? "Calibration enregistrée chargée" : "Mesure terminée"}</h2>
+              <p>
+                Active la correction pour jouer avec le signal corrigé, ou recalibre si un relevé paraît incomplet.
+                {cal.saved_at && ` Calibration du ${savedDate(cal.saved_at)}.`}
+              </p>
             </>
           ) : (
             <>
@@ -453,6 +482,22 @@ function PadScreen(props: { pad: Selected; onBack: () => void; drivers: Drivers 
             <input type="range" min={0} max={0.3} step={0.01} value={gameDz} disabled={live} onChange={(e) => setGameDz(+e.target.value)} />
             <output>{Math.round(gameDz * 100)} %</output>
           </label>
+          <div className="segmented" role="radiogroup" aria-label="Réactivité">
+            <span>Réactivité</span>
+            {REACTIVITY.map((r) => (
+              <button
+                key={r.value}
+                role="radio"
+                aria-checked={reactivity === r.value}
+                className={reactivity === r.value ? "on" : ""}
+                title={r.hint}
+                disabled={live}
+                onClick={() => setReactivity(r.value)}
+              >
+                {r.label}
+              </button>
+            ))}
+          </div>
           <p className="muted">
             {stats
               ? `Dernière session : ${stats.reports} reports · latence ajoutée ${stats.mean_us.toFixed(1)} µs en moyenne, ${stats.max_us.toFixed(0)} µs au pire`

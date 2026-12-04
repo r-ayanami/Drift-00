@@ -655,12 +655,13 @@ dependencies = [
 
 [[package]]
 name = "drift-00"
-version = "0.1.1"
+version = "1.0.0"
 dependencies = [
  "drift-core",
  "drift-rt",
  "hidapi",
  "serde",
+ "serde_json",
  "tauri",
  "tauri-build",
 ]
@@ -670,6 +671,7 @@ name = "drift-core"
 version = "0.1.0"
 dependencies = [
  "hidapi",
+ "serde",
  "windows-sys 0.59.0",
 ]
 

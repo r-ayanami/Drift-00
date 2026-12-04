@@ -5,6 +5,7 @@ edition = "2021"
 
 [dependencies]
 hidapi = "2"
+serde = { version = "1", features = ["derive"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = ["Win32_System_Threading"] }

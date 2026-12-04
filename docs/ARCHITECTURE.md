@@ -109,25 +109,50 @@ Entraînement auto-supervisé : trajectoires humaines simulées + bruit réel en
 ### 2.3 Pipeline d'inférence (par report, par stick)
 
 1. **Recentrage** : `q = p − c`.
-2. **Compensation d'hystérésis** : à chaque transition armé→relâché on verrouille
-   `k* = secteur(θ_push)`. Puis
-   `q' = q − h_{k*} · w`, `w = max(0, 1 − |q − h_{k*}| / r_h)`, `r_h ≈ 0,3`.
-   La correction est pleine au point de retour mesuré et s'efface quand le joueur repousse le stick.
-   Deadzone utilisée : `d_c` si `h_{k*}` a été mesuré, `d` (non compensée) sinon.
-3. **Filtre 1€** par axe (période `T_e` mesurée entre reports) :
-   `v̂ ← lowpass(Δq'/T_e, f_d)` ; `f_c = f_min + β·|v̂|` ; `τ = 1/(2π f_c)` ;
-   `α = 1 / (1 + τ/T_e)` ; `q̂ ← q̂ + α(q' − q̂)`.
-   Réglage initial dérivé du profil : `f_min` tel que le résidu au repos `< σ_w/4`, `β` réglé pour
-   < 1 frame de retard à vitesse de visée moyenne. (Alternative équivalente : Kalman à vitesse
-   constante, `R = σ_w²`, `Q` gonflé quand l'innovation normalisée dépasse un seuil χ².)
+2. **Point de repos : prédit, puis mesuré** (v1). Au relâchement (passage armé `r ≥ 0,6` → `r < 0,2`),
+   on *prédit* le point de retour `ĥ(θ_push)` par interpolation entre les directions mesurées voisines
+   (pondérée par l'écart angulaire). Dès que le stick est immobile 40 ms (crête-à-crête
+   `< 4σ_w + 2 LSB`), on *mesure* le vrai point de repos `m` et on s'y **ancre**.
+   - Compensation : `q' = q − o · w`, `o` = ancre (sinon prédiction), `w = max(0, 1 − |q − o| / r_h)`,
+     `r_h ≈ 0,3` : pleine au point de repos, nulle quand le joueur pousse franchement.
+   - Dérive lente : l'écart `m − ĥ` est reporté à 15 % sur le centre `c` à chaque relâchement
+     (borné à ±0,08 autour du centre calibré), et l'ancre suit le stick par EMA (τ = 5 s) tant qu'il
+     reste au repos. Couvre l'échauffement et l'usure sans recalibrer.
+   - Deadzone : autour d'une ancre, le bruit seul `1,25·r_rest + 1 LSB` ; sinon `d_c` (prédiction
+     entre deux directions mesurées) ou `d` (prédiction incertaine).
+   - Une poussée lente et volontaire près du centre ne déclenche jamais d'ancrage : seul un relâchement
+     depuis `r ≥ 0,6` le fait, pour ne jamais « avaler » une petite visée tenue.
+3. **Filtre 1€** (période `T_e` mesurée entre reports) :
+   `v̂ ← lowpass(Δq'/T_e, f_d)` ; `f_c = f_min + β·|v̂|` ; `α = 1 / (1 + 1/(2π f_c T_e))` ; `q̂ ← q̂ + α(q' − q̂)`.
+   `f_min` vise un bruit résiduel immobile `σ_w/4`. `(β, f_d)` selon la réactivité choisie, réglés sur
+   le banc d'essai : Douce (10, 3), Normale (60, 3), Vive (120, 8).
 4. **Deadzone radiale + correction de circularité** :
-   `R(θ)` interpolé entre secteurs (non couverts → rayon moyen) ;
-   `ρ' = 0` si `r̂ ≤ d`, sinon `(r̂ − d) / (R(θ) − d)`, borné à 1.
+   `R(θ)` interpolé entre secteurs (non couverts → rayon moyen), avec 3 % de marge sous la butée ;
+   `ρ' = 0` si `r̂ ≤ d`, sinon `(r̂ − d) / (0,97·R(θ) − d)`, borné à 1. Un axe à la butée du capteur
+   (0 ou pleine échelle) donne `ρ' = 1` : un centre décalé fait saturer le capteur avant `R(θ)`.
 5. **Anti-deadzone du jeu** (`a` = deadzone interne du jeu, réglée par l'utilisateur) :
    `ρ_out = a + (1 − a)·ρ'` si `ρ' > 0` → le moindre mouvement voulu sort de la deadzone du jeu.
 6. Sortie `ρ_out · (cos θ, sin θ)` → int16 XInput.
 
-### 2.4 Flashage — garde-fous (étape 4)
+### 2.4 Banc d'essai (`crates/drift-core/src/bench.rs`)
+
+Stick usé simulé (DualShock 4 8 bits, 250 Hz) : centre décalé ~8 %, hystérésis 7 % variant avec
+l'angle et de ±15 % d'un relâchement à l'autre, circularité ±5 %, bruit, dérive lente ~2,5 %/2 min.
+Calibré par le protocole en 3 étapes puis joué ~3 min. Seuils de non-régression (×2 usures,
+5 tirages, 3 réactivités) : dérive au repos 0 %, tressautement < 1 %, retard < 3 ms (Normale),
+jitter réduit, butée > 0,97, erreur d'angle < 1°.
+
+| Mesure (usure ×1) | v0.1.1 | v1.0 (Normale) |
+|---|---|---|
+| Sortie non nulle au repos | 23-33 % | 0 % |
+| Idem après 2 min de dérive lente | 35-41 % | 0 % |
+| Tressautement après relâchement | 38-46 % | 0 % |
+| Jitter tenu immobile | 0,40 % | 0,17-0,22 % |
+| Retard en visée | ~0,5 ms | ~2 ms |
+| Butée atteinte | 0,95 | 0,98-1,0 |
+| Erreur d'angle en butée | 1,3-1,4° | 0,15-0,25° |
+
+### 2.5 Flashage — garde-fous (étape 4)
 
 - Switch : écrire dans la **zone de calibration utilisateur** SPI (`0x8010`, magic `B2 A1`), jamais
   dans la zone usine (`0x603D`). « Restaurer usine » = effacer le magic utilisateur → la manette

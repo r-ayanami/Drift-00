@@ -230,3 +230,15 @@ kbd {
 .live-panel input[type="range"] { width: 220px; accent-color: var(--accent); }
 .live-panel output { width: 40px; font-variant-numeric: tabular-nums; }
 .live-panel p { margin: 0; font-size: 13px; }
+.segmented { display: flex; align-items: center; gap: 4px; }
+.segmented span { margin-right: 8px; }
+.segmented button {
+  padding: 4px 14px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: none;
+  font-size: 13px;
+  cursor: pointer;
+}
+.segmented button.on { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+.segmented button:disabled { opacity: 0.5; cursor: default; }

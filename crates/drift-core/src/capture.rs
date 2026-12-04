@@ -3,7 +3,7 @@ use hidapi::{HidDevice, HidResult};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Sample {
     /// Secondes depuis le début de la capture (horodaté à la réception du report).
     pub t: f32,

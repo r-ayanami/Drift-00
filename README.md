@@ -4,7 +4,11 @@ Application Windows qui **mesure et corrige le drift des sticks** de manette : c
 
 - **Calibration guidée en 3 étapes** (repos, relâchements, cercles), pilotable avec les boutons de la manette.
 - **Diagnostic** par stick : décalage du centre, bruit, hystérésis, circularité, deadzone conseillée.
-- **Correction en temps réel** : le jeu voit une manette Xbox 360 virtuelle au signal corrigé (le filtre ajoute moins d'une microseconde de calcul par report), et la manette physique est masquée pour éviter le double input.
+- **Correction en temps réel** : le jeu voit une manette Xbox 360 virtuelle au signal corrigé, et la manette physique est masquée pour éviter le double input.
+  - Après chaque relâchement, le vrai point de repos du stick est mesuré en ~40 ms et neutralisé, quelle que soit la direction : plus aucune dérive au repos.
+  - La dérive lente (échauffement, usure) est suivie en continu, sans recalibrer.
+  - Lissage du micro-jitter réglable : Douce, Normale (~2 ms de retard), Vive (~1 ms).
+- **Calibration enregistrée par manette** : rechargée automatiquement au lancement suivant.
 
 Manettes prises en charge : DualShock 4, DualSense, Pro Controller Switch, Joy-Con (USB ou Bluetooth).
 
