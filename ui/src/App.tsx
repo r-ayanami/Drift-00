@@ -447,20 +447,17 @@ function PadScreen(props: { pad: Selected; onBack: () => void; drivers: Drivers 
           {live ? (
             <>
               <h2>Correction active</h2>
-              <p>Le jeu voit une manette Xbox 360 corrigée. Point gris : signal brut. Point bleu : signal envoyé au jeu.</p>
+              <p>Lance ton jeu. Point gris : stick réel · point bleu : ce que reçoit le jeu.</p>
             </>
           ) : cal ? (
             <>
-              <h2>{cal.saved_at && cal === pad.saved ? "Calibration enregistrée chargée" : "Mesure terminée"}</h2>
-              <p>
-                Active la correction pour jouer avec le signal corrigé, ou recalibre si un relevé paraît incomplet.
-                {cal.saved_at && ` Calibration du ${savedDate(cal.saved_at)}.`}
-              </p>
+              <h2>{cal.saved_at && cal === pad.saved ? `Calibration du ${savedDate(cal.saved_at)}` : "Mesure terminée"}</h2>
+              <p>Active la correction pour jouer, ou recalibre si un relevé te paraît faux.</p>
             </>
           ) : (
             <>
-              <h2>Bouge les sticks</h2>
-              <p>Le point suit la position brute. Lance la calibration : trois étapes guidées, environ 30 secondes.</p>
+              <h2>Calibre ta manette</h2>
+              <p>Trois étapes guidées, environ 30 secondes.</p>
             </>
           )}
         </section>
@@ -478,15 +475,18 @@ function PadScreen(props: { pad: Selected; onBack: () => void; drivers: Drivers 
                 summary={calib ? null : (cal?.sticks[s] ?? null)}
                 dirs={calib?.dirs[s] ?? null}
                 ring={calib?.ring[s] ?? null}
+                measuring={!!calib}
               />
             ),
         )}
       </div>
 
       {!calib && (
-        <section className="live-panel">
+        <div className="panels">
+        <section className="panel live-panel">
+          <h3>Réglages de la correction</h3>
           <label>
-            <span>Deadzone du jeu à neutraliser</span>
+            <span>Deadzone du jeu</span>
             <input type="range" min={0} max={0.3} step={0.01} value={gameDz} disabled={live} onChange={(e) => setGameDz(+e.target.value)} />
             <output>{Math.round(gameDz * 100)} %</output>
           </label>
@@ -508,15 +508,16 @@ function PadScreen(props: { pad: Selected; onBack: () => void; drivers: Drivers 
           </div>
           <p className="muted">
             {stats
-              ? `Dernière session : ${stats.reports} reports · latence ajoutée ${stats.mean_us.toFixed(1)} µs en moyenne, ${stats.max_us.toFixed(0)} µs au pire`
+              ? `Dernière session : ${stats.reports} reports, ${stats.mean_us.toFixed(1)} µs ajoutées en moyenne`
               : cal
-                ? `${cal.rate.toFixed(0)} reports par seconde mesurés`
-                : "La correction devient disponible après une calibration."}
+                ? `${cal.rate.toFixed(0)} reports par seconde`
+                : "Disponible après la calibration."}
             {cal && drivers && !drivers.vigem && " · Installe la manette virtuelle pour activer la correction."}
           </p>
         </section>
+        {!live && <FlashPanel hasCal={!!cal} onInvalidate={() => setCal(null)} />}
+        </div>
       )}
-      {!calib && !live && <FlashPanel hasCal={!!cal} onInvalidate={() => setCal(null)} />}
     </Screen>
   );
 }
@@ -607,7 +608,7 @@ function FlashPanel({ hasCal, onInvalidate }: { hasCal: boolean; onInvalidate: (
   };
 
   return (
-    <section className="flash">
+    <section className="panel flash">
       <h3>Correction permanente (console)</h3>
       {info.kind === "none" && <p className="muted">{info.reason}</p>}
 
@@ -616,13 +617,10 @@ function FlashPanel({ hasCal, onInvalidate }: { hasCal: boolean; onInvalidate: (
           <p className="muted">{info.reason}</p>
         ) : sony === null ? (
           <>
-            <p>
-              Ta manette sait se recalibrer elle-même : Drift-00 pilote sa calibration interne (centre, puis course des sticks) et
-              l'enregistre dans sa mémoire. Elle reste corrigée sur console, sans PC.
-            </p>
+            <p>Recalibre la manette elle-même et enregistre le résultat dedans : elle reste corrigée sur console.</p>
             <p className="muted small">
-              Une fois enregistrée, on ne peut pas revenir à la calibration d'origine, mais tu peux recalibrer à tout moment. Ne
-              débranche pas la manette pendant l'enregistrement. Les copies non officielles ne sont pas prises en charge.
+              Pas de retour à la calibration d'origine, mais tu peux recalibrer quand tu veux. Garde le câble branché. Copies non
+              officielles non prises en charge.
             </p>
             <div className="flash-actions">
               <button className="action" onClick={() => (setMsg(null), setSony(0))} disabled={busy}>
@@ -654,10 +652,8 @@ function FlashPanel({ hasCal, onInvalidate }: { hasCal: boolean; onInvalidate: (
 
       {info.kind === "switch" && (
         <>
-          <p>
-            Écrit la calibration mesurée par Drift-00 dans la mémoire de la manette, à l'endroit qu'utilise la console. La
-            calibration d'usine n'est jamais modifiée, et l'état précédent est sauvegardé avant chaque écriture.
-          </p>
+          <p>Écrit la calibration Drift-00 dans la manette, là où la console la lit : elle reste corrigée sans PC.</p>
+          <p className="muted small">La calibration d'usine n'est jamais modifiée et l'état précédent est sauvegardé avant chaque écriture.</p>
           {!hasCal && <p className="muted small">Calibre d'abord la manette avec Drift-00 : c'est cette mesure qui sera écrite.</p>}
           <div className="flash-actions">
             {hasCal &&
@@ -733,8 +729,9 @@ function StickCard(props: {
   summary: Summary | null;
   dirs: boolean[] | null;
   ring: boolean[] | null;
+  measuring: boolean;
 }) {
-  const { label, raw, out, summary: s, dirs, ring } = props;
+  const { label, raw, out, summary: s, dirs, ring, measuring } = props;
   const issues = s
     ? [
         Math.hypot(...s.center) > 0.04 && "centre décalé",
@@ -743,42 +740,41 @@ function StickCard(props: {
         s.circularity_error != null && s.circularity_error > 0.05 && "course irrégulière",
       ].filter(Boolean)
     : [];
+  const bad = (v: boolean) => (v ? "bad" : "");
   return (
     <article className="stick-card">
-      <h3>{label}</h3>
+      <header>
+        <h3>{label}</h3>
+        {s && (
+          <span className={`badge ${issues.length ? "bad" : "ok"}`} title={issues.join(", ")}>
+            {issues.length ? "Drift détecté" : "Pas de drift"}
+          </span>
+        )}
+      </header>
       <div className="stick-body">
         <Scope raw={raw} out={out} s={s} dirs={dirs} ring={ring} />
         <div className="stick-info">
           {s ? (
             <>
-              <p className={`verdict ${issues.length ? "bad" : "ok"}`}>
-                {issues.length ? `Dérive détectée : ${issues.join(", ")}` : "Aucune dérive notable"}
-              </p>
               <dl className="metrics">
                 <dt>Décalage du centre</dt>
-                <dd>{pct(Math.hypot(...s.center))}</dd>
+                <dd className={bad(Math.hypot(...s.center) > 0.04)}>{pct(Math.hypot(...s.center))}</dd>
+                <dt>Retour au centre</dt>
+                <dd className={bad(s.hysteresis > 0.06)}>{pct(s.hysteresis)}</dd>
                 <dt>Bruit au repos</dt>
-                <dd>{pct(s.noise)}</dd>
-                <dt>Dérive lente</dt>
-                <dd>{pct(s.creep)}/s</dd>
-                <dt>Hystérésis</dt>
-                <dd>
-                  {pct(s.hysteresis)} <small>{s.directions}/8 directions</small>
-                </dd>
-                <dt>Circularité</dt>
-                <dd>{s.circularity_error == null ? "—" : `${pct(s.circularity_error)} d'écart`}</dd>
-                <dt>Deadzone conseillée</dt>
-                <dd>
-                  {pct(s.deadzone_compensated)} <small>sans correction : {pct(s.deadzone)}</small>
+                <dd className={bad(s.noise > 0.01)}>{pct(s.noise)}</dd>
+                <dt>Écart de circularité</dt>
+                <dd className={bad((s.circularity_error ?? 0) > 0.05)}>
+                  {s.circularity_error == null ? "—" : pct(s.circularity_error)}
                 </dd>
               </dl>
             </>
           ) : dirs ? (
-            <p className="verdict muted">{dirs.filter(Boolean).length}/8 directions validées</p>
+            <p className="muted">{dirs.filter(Boolean).length}/8 directions validées</p>
           ) : ring ? (
-            <p className="verdict muted">{Math.round((ring.filter(Boolean).length / 36) * 100)} % du tour</p>
+            <p className="muted">{Math.round((ring.filter(Boolean).length / 36) * 100)} % du tour</p>
           ) : (
-            <p className="verdict muted">Pas encore mesuré</p>
+            <p className="muted">{measuring ? "Mesure en cours…" : "Pas encore mesuré"}</p>
           )}
         </div>
       </div>
