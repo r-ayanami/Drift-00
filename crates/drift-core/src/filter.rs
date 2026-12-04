@@ -134,7 +134,7 @@ impl StickFilter {
             dz_anchor: 1.25 * r.rest.noise_radius + lsb,
             dz_comp: r.deadzone_compensated,
             dz_full: r.deadzone,
-            tol: 4.0 * sw + 2.0 * lsb,
+            tol: 4.0 * sw + 3.0 * lsb, // comme analysis.rs : un capteur 8 bits oscille entre 2-3 valeurs
             armed: None,
             ever_armed: false,
             pred: None,

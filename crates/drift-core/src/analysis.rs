@@ -12,7 +12,8 @@ pub const ROTATE: (f32, f32) = (7.5, 10.0);
 pub(crate) const R_HI: f32 = 0.6; // armé : stick poussé
 pub(crate) const R_LO: f32 = 0.2; // relâché
 const SETTLE_WIN: f32 = 0.04; // fenêtre de stabilité (s)
-const SETTLE_TIMEOUT: f32 = 0.3;
+/// Un ressort usé ou un pouce qui glisse peut mettre plusieurs centaines de ms à ramener le stick.
+const SETTLE_TIMEOUT: f32 = 1.0;
 
 #[derive(Debug, Clone)]
 pub struct RestStats {
@@ -167,7 +168,8 @@ pub fn hysteresis(flick: &[Sample], model: Model, stick: usize, rest: &RestStats
             (s.t, [p[0] - c[0], p[1] - c[1]])
         })
         .collect();
-    let tol = 4.0 * rest.sigma_white[0].max(rest.sigma_white[1]) + 2.0 / model.nominal().1;
+    // 3 crans du capteur : un stick 8 bits au repos oscille souvent entre deux ou trois valeurs.
+    let tol = 4.0 * rest.sigma_white[0].max(rest.sigma_white[1]) + 3.0 / model.nominal().1;
     let mut acc: [Vec<[f32; 2]>; 8] = Default::default();
     let mut armed: Option<f32> = None;
     let mut i = 0;
@@ -323,5 +325,38 @@ pub(crate) mod tests {
         assert_eq!(c.coverage, 1.0);
         assert!(c.error_rms < 0.01);
         assert_eq!(r.raw_cal.center, [2123, 2018]);
+    }
+
+    /// Vu sur une vraie DualShock 4 : au repos le capteur 8 bits est parfaitement stable, mais
+    /// après un relâchement le stick s'arrête entre deux valeurs et oscille sur trois crans.
+    /// Avec une tolérance de 2 crans, ces relâchements n'étaient jamais comptés.
+    #[test]
+    fn noisy_release_on_8bit_sensor_is_counted() {
+        let model = Model::Ds4;
+        let lsb = 1.0 / 127.5;
+        let raw = |x: f32, y: f32| {
+            let q = |v: f32| (127.5 + v * 127.5).round().clamp(0.0, 255.0) as u16;
+            [q(x), q(-y), 128, 128]
+        };
+        let dt = 0.004f32;
+        let rest: Vec<Sample> = (0..625).map(|i| Sample { t: i as f32 * dt, raw: raw(0.05, -0.03) }).collect();
+        let rs = rest_stats(&rest, model, 0).unwrap();
+        assert!(rs.sigma_white[0] < 1e-6, "repos parfaitement stable");
+        let mut flick = vec![];
+        let mut t = 0.0f32;
+        for k in 0..4 {
+            let a = k as f32 * TAU / 4.0;
+            let t0 = t;
+            let mut i = 0;
+            while t - t0 < 1.0 {
+                let e = t - t0;
+                let r = if e < 0.15 { 0.95 } else { 0.06 + 0.89 * (-(e - 0.15) / 0.06).exp() };
+                let jitter = (i % 3) as f32 * lsb; // 0, 1, 2 crans
+                flick.push(Sample { t, raw: raw(0.05 + r * a.cos() + jitter, -0.03 + r * a.sin()) });
+                t += dt;
+                i += 1;
+            }
+        }
+        assert_eq!(hysteresis(&flick, model, 0, &rs).events, 4);
     }
 }

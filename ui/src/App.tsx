@@ -4,8 +4,8 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
 type Vec2 = [number, number];
-type PadInfo = { index: number; model: string; name: string };
-type Selected = { model: string; sticks: [boolean, boolean]; saved: Calibration | null };
+type PadInfo = { index: number; model: string; name: string; connection: string | null };
+type Selected = { model: string; sticks: [boolean, boolean]; connection: string | null; saved: Calibration | null };
 type Summary = {
   center: Vec2;
   noise: number;
@@ -345,6 +345,7 @@ function PadList({ onPick, notice, panel }: { onPick: (i: number) => void; notic
             <PadGlyph />
             <strong>{p.model === "Generic" ? p.name : (MODEL_LABEL[p.model] ?? p.model)}</strong>
             <span>{p.model === "Generic" ? "Manette générique" : p.name}</span>
+            {p.connection && <span className="conn">{p.connection}</span>}
           </button>
         ))}
       </div>
@@ -484,7 +485,7 @@ function PadScreen(props: { pad: Selected; onBack: () => void; drivers: Drivers 
   return (
     <Screen
       title="Calibration des sticks"
-      subtitle={MODEL_LABEL[pad.model] ?? pad.model}
+      subtitle={[MODEL_LABEL[pad.model] ?? pad.model, pad.connection].filter(Boolean).join(" · ")}
       status={
         perm ? (
           <span className="status">Calibration permanente</span>

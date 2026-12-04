@@ -103,6 +103,20 @@ impl Entry {
         }
     }
 
+    /// « Filaire (USB) », « Sans fil (Bluetooth) »… ou None si inconnu.
+    pub fn connection(&self) -> Option<&'static str> {
+        match &self.kind {
+            // L'adaptateur sans fil Sony se présente comme une manette USB.
+            Kind::Hid(d) if d.vendor_id() == 0x054C && d.product_id() == 0x0BA0 => Some("Sans fil (adaptateur)"),
+            Kind::Hid(d) => match d.bus_type() {
+                BusType::Usb => Some("Filaire (USB)"),
+                BusType::Bluetooth => Some("Sans fil (Bluetooth)"),
+                _ => None,
+            },
+            Kind::XInput(i) => xinput::wired(*i).map(|w| if w { "Filaire" } else { "Sans fil" }),
+        }
+    }
+
     pub fn is_usb(&self) -> bool {
         matches!(&self.kind, Kind::Hid(d) if matches!(d.bus_type(), BusType::Usb))
     }
@@ -168,7 +182,23 @@ fn u16_from_i16(v: i16) -> u16 {
 
 pub mod xinput {
     use super::*;
-    use windows_sys::Win32::UI::Input::XboxController::{XInputGetState, XINPUT_STATE};
+    use windows_sys::Win32::UI::Input::XboxController::{
+        XInputGetBatteryInformation, XInputGetState, BATTERY_DEVTYPE_GAMEPAD, BATTERY_TYPE_DISCONNECTED, BATTERY_TYPE_UNKNOWN,
+        BATTERY_TYPE_WIRED, XINPUT_BATTERY_INFORMATION, XINPUT_STATE,
+    };
+
+    /// Filaire ? Déduit du type de batterie qu'XInput rapporte (None si inconnu).
+    pub fn wired(i: u32) -> Option<bool> {
+        let mut b: XINPUT_BATTERY_INFORMATION = unsafe { std::mem::zeroed() };
+        if unsafe { XInputGetBatteryInformation(i, BATTERY_DEVTYPE_GAMEPAD, &mut b) } != 0 {
+            return None;
+        }
+        match b.BatteryType {
+            t if t == BATTERY_TYPE_WIRED => Some(true),
+            t if t == BATTERY_TYPE_DISCONNECTED || t == BATTERY_TYPE_UNKNOWN => None,
+            _ => Some(false),
+        }
+    }
 
     pub fn state(i: u32) -> Option<XINPUT_STATE> {
         let mut s: XINPUT_STATE = unsafe { std::mem::zeroed() };

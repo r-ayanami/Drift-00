@@ -243,6 +243,7 @@ kbd { min-width: 26px; height: 22px; padding: 0 8px; border-radius: 999px; }
 }
 .pad-card:hover { background: var(--glass-strong); transform: translateY(-2px); }
 .pad-card span { color: var(--muted); font-size: 13px; }
+.pad-card .conn { margin-top: 4px; padding: 2px 10px; border-radius: 999px; background: var(--chip); color: var(--ink); font-size: 12px; font-weight: 500; }
 .pad-glyph { width: 96px; margin-bottom: 8px; fill: none; stroke: var(--ink); stroke-width: 1.5; }
 .empty { color: var(--muted); text-align: center; margin-top: 12vh; line-height: 1.7; }
 

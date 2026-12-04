@@ -196,6 +196,7 @@ struct PadInfo {
     index: usize,
     model: String,
     name: String,
+    connection: Option<&'static str>,
 }
 
 #[tauri::command]
@@ -205,7 +206,7 @@ fn list_pads(state: State<AppState>) -> Result<Vec<PadInfo>, String> {
     Ok(source::list(&api)
         .into_iter()
         .enumerate()
-        .map(|(index, e)| PadInfo { index, model: format!("{:?}", e.model), name: e.name })
+        .map(|(index, e)| PadInfo { index, model: format!("{:?}", e.model), connection: e.connection(), name: e.name })
         .collect())
 }
 
@@ -213,6 +214,7 @@ fn list_pads(state: State<AppState>) -> Result<Vec<PadInfo>, String> {
 struct Selected {
     model: String,
     sticks: [bool; 2],
+    connection: Option<&'static str>,
     /// Calibration enregistrée pour cette manette, rechargée à l'ouverture.
     saved: Option<Calibration>,
 }
@@ -281,10 +283,11 @@ fn select_pad(index: usize, app: AppHandle, state: State<AppState>) -> Result<Se
     if saved.is_none() {
         pad.reports = [None, None];
     }
+    let connection = pad.entry.connection();
     state.rec.lock().unwrap().step = None;
     pad.start_preview(&app, &state.tele, &state.rec);
     *slot = Some(pad);
-    Ok(Selected { model: format!("{model:?}"), sticks: model.sticks(), saved })
+    Ok(Selected { model: format!("{model:?}"), sticks: model.sticks(), connection, saved })
 }
 
 /// Résumé d'un stick pour l'UI. Unités : fraction de la course (1 = butée nominale).
